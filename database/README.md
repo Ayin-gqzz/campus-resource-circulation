@@ -16,6 +16,8 @@
 
 [008_item_galleries.sql](008_item_galleries.sql) 将网页版数据库从版本 7 升级到版本 8，为每件物品保存相册和相册版本。
 
+[009_item_building.sql](009_item_building.sql) 将版本 8 升级到版本 9，为物品增加可空的楼栋编号 `building_code`。地图分支的旧版 7 已有该字段，应用升级时保留已选楼栋，并补建网页收据表和相册表。
+
 ## 数据表
 
 | 表 | 主要关系及约束 |
@@ -48,10 +50,11 @@ sqlite3 week-01.db ".read database/005_meetup_time.sql"
 sqlite3 week-01.db ".read database/006_inventory.sql"
 sqlite3 week-01.db ".read database/007_web_action_receipts.sql"
 sqlite3 week-01.db ".read database/008_item_galleries.sql"
+sqlite3 week-01.db ".read database/009_item_building.sql"
 sqlite3 week-01.db "PRAGMA user_version; PRAGMA foreign_key_check;"
 ```
 
-八份脚本按顺序执行后，`user_version` 返回 `8`，外键检查没有结果。已有数据库由应用按版本执行后续迁移。
+九份脚本按顺序执行后，`user_version` 返回 `9`，外键检查没有结果。已有数据库由应用按版本执行后续迁移。
 
 ### 应用初始化（DatabaseManager）
 
@@ -59,9 +62,9 @@ sqlite3 week-01.db "PRAGMA user_version; PRAGMA foreign_key_check;"
 
 | `user_version` | 行为 |
 | --- | --- |
-| `0` | 按顺序执行八份脚本，完成后版本为 8 |
-| `1` 至 `7` | 按顺序执行当前版本之后的迁移，保留旧数据 |
-| `8` | 直接返回，重复调用不产生副作用 |
+| `0` | 按顺序执行九份脚本，完成后版本为 9 |
+| `1` 至 `8` | 按顺序执行当前版本之后的迁移，保留旧数据 |
+| `9` | 直接返回，重复调用不产生副作用 |
 | 其他 | 抛出 `DataAccessException`，消息为 `Unsupported database version: <版本>`，不修改数据库 |
 
 应用优先从 classpath 的 `/database/` 读取脚本，并在同一事务中执行建表与版本更新。命令行单独执行脚本时使用脚本里的事务语句。执行失败时回滚并保留升级前的数据库版本。

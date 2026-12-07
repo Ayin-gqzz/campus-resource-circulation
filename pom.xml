@@ -53,6 +53,7 @@
                     <include>006_inventory.sql</include>
                     <include>007_web_action_receipts.sql</include>
                     <include>008_item_galleries.sql</include>
+                    <include>009_item_building.sql</include>
                 </includes>
             </resource>
         </resources>

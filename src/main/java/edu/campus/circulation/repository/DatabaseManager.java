@@ -44,7 +44,7 @@ public final class DatabaseManager {
                 try (ResultSet result = statement.executeQuery("PRAGMA user_version")) {
                     version = result.next() ? result.getInt(1) : 0;
                 }
-                if (version < 0 || version > 8) {
+                if (version < 0 || version > 9) {
                     throw new DataAccessException("Unsupported database version: " + version);
                 }
                 if (version == 0) {
@@ -65,11 +65,24 @@ public final class DatabaseManager {
                 if (version < 6) {
                     executeSchema(statement, "006_inventory.sql");
                 }
-                if (version < 7) {
+                // Both branches shipped a v7 schema. Only the map branch already stored building codes.
+                boolean legacyMapSchema = false;
+                if (version == 7) {
+                    try (ResultSet columns = statement.executeQuery(
+                            "SELECT 1 FROM pragma_table_info('items') WHERE name = 'building_code'")) {
+                        legacyMapSchema = columns.next();
+                    }
+                }
+                if (version < 7 || legacyMapSchema) {
                     executeSchema(statement, "007_web_action_receipts.sql");
                 }
                 if (version < 8) {
                     executeSchema(statement, "008_item_galleries.sql");
+                }
+                if (legacyMapSchema) {
+                    statement.execute("PRAGMA user_version = 9");
+                } else if (version < 9) {
+                    executeSchema(statement, "009_item_building.sql");
                 }
             }
             return null;
