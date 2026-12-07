@@ -198,6 +198,7 @@ function renderMarketDetail(item) {
     <div class="terms"><span class="total">${item.type === 'SALE' ? money(item.priceCents) + ' / 件' : '换物'}</span>
       ${item.type === 'SWAP' ? '<span>期望交换：' + html(item.swapNote) + '</span>' : ''}
       <strong>${html(locationText(item.location))}</strong>
+      ${item.building ? `<span>物品所在楼栋：${html(state.buildings[item.building].label)}（${html(item.building)}）</span>` : ''}
       <span>${date(item.meetupAt)} · 北京时间${item.meetupAt && !isFuture(item.meetupAt) ? ' · 已过期' : ''}</span>
       <span>共 ${item.inventory.quantity} 件 · 剩余 ${available(item.inventory)} 件 · 已预定 ${item.inventory.reserved} 件 · 已成交 ${item.inventory.completed} 件</span>
       <span>${item.pendingCount} 条待处理意向</span></div>
@@ -656,6 +657,13 @@ function publish(){
     <div class="form-pair"><label>分类<select name="categoryId">${state.categories.map(category=>`<option value="${category.id}">${html(category.name)}</option>`).join('')}</select></label><label>成色<select name="condition"><option value="GOOD">良好</option><option value="NEW">全新</option><option value="FAIR">有使用痕迹</option></select></label></div>
     <div class="form-pair"><label>流转方式<select name="type" id="publish-type"><option value="SALE">售卖</option><option value="SWAP">换物</option></select></label><label>同款库存数量<input name="quantity" type="number" min="1" max="9999" step="1" value="1" required></label></div>
     <label id="sale-field">每件单价（元）<input name="price" type="number" min="0.01" max="999999999.99" step="0.01" required placeholder="0.00"></label><label id="swap-field" hidden>希望换到什么<input name="swapNote" maxlength="200" disabled placeholder="例如：换一本同价教材"></label>${termsFields()}
+    <details id="listing-map"><summary>地图选楼栋（选填）</summary>
+      <label>物品所在校区<select id="map-campus"><option value="NANHU">南湖校区</option><option value="GUIZISHAN">桂子山校区</option></select></label>
+      <label>物品所在楼栋<select name="building"></select></label>
+      <svg viewBox="0 0 850 650" role="img" aria-label="可点选楼栋的校园地图"></svg>
+      <p class="caption" role="status"></p>
+      <small>地图数据 © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap 贡献者</a> · ODbL 1.0</small>
+    </details>
     <p class="form-help">接受意向后才会锁定对应库存。</p>`, '发布闲置', async values => {
       const photos = await selectedPhotos();
       const ok = await mutate({action:'publish',...(photos.length ? {photos} : {}),...values,categoryId:Number(values.categoryId),quantity:Number(values.quantity),
@@ -665,6 +673,7 @@ function publish(){
     });
   $('#publish-type').addEventListener('change',event=>{const sale=event.target.value==='SALE';$('#sale-field').hidden=!sale;$('#swap-field').hidden=sale;$('#sale-field input').disabled=!sale;$('#sale-field input').required=sale;$('#swap-field input').disabled=sale;$('#swap-field input').required=!sale;});
   setupListingAssistant();
+  setupCampusMap($('#listing-map'), state.buildings);
   setupBookCover();
 }
 

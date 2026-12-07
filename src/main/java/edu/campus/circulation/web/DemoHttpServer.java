@@ -10,6 +10,7 @@ import com.google.gson.JsonSerializer;
 import com.google.gson.Strictness;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import edu.campus.circulation.domain.CampusBuilding;
 import edu.campus.circulation.domain.MeetupLocation;
 import edu.campus.circulation.domain.MeetupLocation.Campus;
 import edu.campus.circulation.repository.DataAccessException;
@@ -335,6 +336,11 @@ public final class DemoHttpServer implements AutoCloseable {
         result.put("people", demo ? demoProfiles : students.stream().filter(user -> people.contains(user.id()))
                 .map(user -> new Profile(user.id(), user.username())).toList());
         result.put("categories", service.categories());
+        var buildings = new LinkedHashMap<String, Object>();
+        for (CampusBuilding building : CampusBuilding.values()) {
+            buildings.put(building.name(), Map.of("label", building.label(), "campus", building.campus()));
+        }
+        result.put("buildings", buildings);
         result.put("actor", actor);
         result.put("credit", service.credit(actor));
         result.put("joinedAt", service.joinedAt(actor));
@@ -401,7 +407,8 @@ public final class DemoHttpServer implements AutoCloseable {
                     string(request, "title"), string(request, "description"),
                     DemoService.Condition.valueOf(string(request, "condition")),
                     DemoService.TradeType.valueOf(string(request, "type")), price(request),
-                    optionalString(request, "swapNote"), location(request), time(request), integer(request, "quantity")));
+                    optionalString(request, "swapNote"), location(request), time(request), integer(request, "quantity"),
+                    building(request)));
                 if (request.has("photos")) savePhotos(id, request);
             });
             case "photos" -> database.inWriteTransaction(() -> {
@@ -542,6 +549,12 @@ public final class DemoHttpServer implements AutoCloseable {
     private static MeetupLocation location(JsonObject request) {
         return new MeetupLocation(Campus.valueOf(string(request, "campus")), string(request, "place"));
     }
+    private static CampusBuilding building(JsonObject request) {
+        String code = optionalString(request, "building");
+        if (code.isBlank()) return null;
+        try { return CampusBuilding.valueOf(code); }
+        catch (IllegalArgumentException invalid) { throw new IllegalArgumentException("请选择地图中的楼栋。"); }
+    }
     private static Long price(JsonObject request) {
         Long value = nullableNumber(request, "priceCents");
         if (value != null && (value <= 0 || value > 99_999_999_999L))
@@ -567,14 +580,15 @@ public final class DemoHttpServer implements AutoCloseable {
 
     private void asset(HttpExchange exchange, String path) throws IOException {
         String resource = switch (path) {
-            case "/", "/index.html" -> "index.html";
-            case "/app.js" -> "app.js";
-            case "/app.css" -> "app.css";
+            case "/", "/index.html" -> "/web/index.html";
+            case "/app.js", "/app.css", "/campus-map.js" -> "/web" + path;
+            case "/campus-map/guizishan.tsv", "/campus-map/nanhu.tsv" -> path;
             default -> throw new Problem(404, "页面不存在。");
         };
-        try (var stream = getClass().getResourceAsStream("/web/" + resource)) {
+        try (var stream = getClass().getResourceAsStream(resource)) {
             if (stream == null) throw new Problem(404, "页面不存在。");
-            String type = resource.endsWith(".html") ? "text/html" : resource.endsWith(".css") ? "text/css" : "text/javascript";
+            String type = resource.endsWith(".tsv") ? "text/tab-separated-values"
+                    : resource.endsWith(".html") ? "text/html" : resource.endsWith(".css") ? "text/css" : "text/javascript";
             exchange.getResponseHeaders().set("Content-Type", type + "; charset=utf-8");
             byte[] bytes = stream.readAllBytes();
             exchange.sendResponseHeaders(200, bytes.length);

@@ -271,9 +271,16 @@ class DemoHttpServerTest {
         assertEquals(400, invalidTime.statusCode());
         assertTrue(invalidTime.body().contains("时间格式"));
         listing.put("meetupAt", Instant.now().plusSeconds(86400).toString());
+        listing.put("building", "UNKNOWN");
+        assertEquals(400, action(listing).statusCode());
+        listing.put("building", "N05");
         assertEquals(200, action(listing).statusCode());
+        var published = state(actor).getAsJsonArray("items").asList().stream().map(value -> value.getAsJsonObject())
+                .filter(value -> value.get("title").getAsString().equals("HTTP 发布演示")).findFirst().orElseThrow();
+        assertEquals("N05", published.get("building").getAsString());
         var reopened = new DemoService(DemoDatabase.open(directory.resolve("web.db")));
         var item = reopened.market("HTTP 发布演示", null).get(0);
+        assertEquals("N05", item.building().name());
         assertEquals(2, item.inventory().quantity()); assertEquals(1250, item.priceCents());
     }
 
