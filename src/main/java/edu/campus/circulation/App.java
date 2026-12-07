@@ -18,6 +18,10 @@ public final class App {
     private App() {}
 
     public static void main(String[] args) {
+        if (java.util.Arrays.asList(args).contains("--server")) {
+            edu.campus.circulation.web.ServerApp.main(args);
+            return;
+        }
         if (GraphicsEnvironment.isHeadless()) {
             LOGGER.severe("需要图形桌面环境，请在桌面会话中启动应用。");
             System.exit(1);

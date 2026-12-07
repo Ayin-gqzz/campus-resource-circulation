@@ -20,11 +20,20 @@ class NotificationTest {
         var wang = service.profiles().stream().filter(p -> p.label().equals("王同学")).findFirst().orElseThrow();
         var zhou = service.profiles().stream().filter(p -> p.label().equals("周同学")).findFirst().orElseThrow();
         long item = service.market("多人意向演示", null).get(0).id();
-        service.transition(wang, service.history(wang).get(0).id(), CANCEL);
+        var request = service.history(wang).get(0);
+        var beforeWithdrawal = service.market("多人意向演示", null).get(0).inventory();
+        assertThrows(IllegalArgumentException.class, () -> service.transition(LIN, request.id(), WITHDRAW));
+        assertThrows(IllegalArgumentException.class, () -> service.transition(wang, request.id(), CANCEL));
+        service.transition(wang, request.id(), WITHDRAW);
+        assertEquals(DemoService.Status.CANCELLED, service.history(wang).get(0).status());
+        assertEquals(beforeWithdrawal, service.market("多人意向演示", null).get(0).inventory());
         service.request(wang, item, "重新提交一次");
         assertTrue(service.notifications(zhou).isEmpty());
         long chosen = service.history(CHEN).stream().filter(e -> e.itemId() == item).findFirst().orElseThrow().id();
         service.transition(LIN, chosen, ACCEPT);
+        assertThrows(IllegalArgumentException.class, () -> service.transition(CHEN, chosen, WITHDRAW));
+        assertEquals(DemoService.Status.ACCEPTED,
+                service.history(CHEN).stream().filter(exchange -> exchange.id() == chosen).findFirst().orElseThrow().status());
         service.transition(CHEN, chosen, CANCEL);
         assertEquals(1, service.notifications(wang).size());
         assertEquals(1, service.notifications(zhou).size());

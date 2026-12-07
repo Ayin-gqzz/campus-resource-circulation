@@ -1,0 +1,25 @@
+[Unit]
+Description=Campus Circulation Web Demo
+After=network.target
+
+[Service]
+Type=simple
+User=campusapp
+Group=campusapp
+WorkingDirectory=/opt/campus-circulation
+EnvironmentFile=/etc/campus-circulation/demo.env
+ExecStart=/opt/campus-circulation/java/bin/java -Xms64m -Xmx384m -Djava.awt.headless=true -Dcampus.server.host=0.0.0.0 -Dcampus.server.port=8080 -Dcampus.demo.db=/var/lib/campus-circulation/demo.db -jar /opt/campus-circulation/app.jar --server
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+UMask=0077
+StateDirectory=campus-circulation
+StateDirectoryMode=0700
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/campus-circulation
+
+[Install]
+WantedBy=multi-user.target

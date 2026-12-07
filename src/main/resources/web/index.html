@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>校园循环 · 华中师范大学</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="wordmark" href="/">校园循环<span>华中师范大学</span></a>
+    <div class="top-actions"><span id="session-mode" class="demo-tag" hidden></span><button id="manual-refresh" class="text-button" hidden>刷新</button><button id="logout" class="text-button" hidden>退出登录</button></div>
+  </header>
+  <div id="workspace" class="workspace" hidden>
+    <aside class="sidebar">
+      <div class="sidebar-top"><p class="eyebrow">CAMPUS CIRCULATION</p><p class="sidebar-title">交易工作台</p></div>
+      <nav aria-label="主要导航">
+        <button class="nav-button active" data-page="market" aria-current="page">闲置集市</button>
+        <button class="nav-button" data-page="history">我的流转</button>
+        <button class="nav-button" data-page="profile">个人页面</button>
+        <button class="nav-button" data-page="notices"><span>消息提醒</span><span id="notice-count">0</span></button>
+      </nav>
+      <section class="identity"><label id="actor-label" for="actor">演示身份</label><select id="actor"></select><strong id="account-name" hidden></strong><p id="identity-credit"></p><p id="identity-help" class="caption">切换身份，体验买卖双方的完整流程。</p></section>
+    </aside>
+    <main>
+      <section class="page-heading" data-section="market"><div><h1 id="page-title">闲置集市</h1><p id="page-description" class="muted">南湖校区 · 桂子山校区</p></div><button id="publish" class="primary">发布闲置 <span aria-hidden="true">＋</span></button></section>
+      <div id="load-error" class="error-banner" role="alert" hidden></div>
+      <section id="page-market" class="page">
+        <div class="market-layout">
+          <section class="market-list" aria-labelledby="market-list-title">
+            <div class="market-list-heading"><h2 id="market-list-title">在架物品</h2><p id="market-summary" role="status"></p></div>
+            <form id="search-form" class="filters">
+              <label class="search-label"><span class="filter-label">搜索物品</span><input id="search" type="search" maxlength="80" placeholder="搜索物品名称或描述"></label>
+              <label><span class="filter-label">物品分类</span><select id="category"><option value="">所有分类</option></select></label>
+              <label><span class="filter-label">交易校区</span><select id="campus-filter"><option value="">两个校区</option><option value="NANHU">南湖校区</option><option value="GUIZISHAN">桂子山校区</option></select></label>
+              <button type="submit" class="secondary">搜索</button>
+              <button type="button" id="clear-filters" class="secondary">清除筛选</button>
+            </form>
+            <div class="market-table-wrap">
+              <table class="market-table" aria-label="在架物品">
+                <thead><tr><th scope="col">物品</th><th scope="col">单价 / 换物</th><th scope="col">交易地点 / 时间</th></tr></thead>
+                <tbody id="items"></tbody>
+              </table>
+            </div>
+          </section>
+          <section id="market-detail" class="trade-detail market-detail" tabindex="-1" aria-label="物品详情"></section>
+        </div>
+      </section>
+      <section id="page-history" class="page" hidden>
+        <div class="trade-toolbar">
+          <div class="segmented" role="group" aria-label="流转角色">
+            <button id="buy-tab" class="selected" aria-pressed="true" aria-describedby="buy-count">想买 <span id="buy-count" class="tab-count" aria-hidden="true" hidden></span></button>
+            <button id="sell-tab" aria-pressed="false" aria-describedby="sell-count">想卖 <span id="sell-count" class="tab-count" aria-hidden="true" hidden></span></button>
+          </div>
+          <div id="trade-filters" class="trade-filters" role="group" aria-label="筛选流转状态">
+            <button data-trade-filter="all" aria-pressed="true">全部 <span></span></button>
+            <button data-trade-filter="attention" aria-pressed="false">待我处理 <span></span></button>
+            <button data-trade-filter="open" aria-pressed="false">进行中 <span></span></button>
+            <button data-trade-filter="closed" aria-pressed="false">已结束 <span></span></button>
+          </div>
+        </div>
+        <div class="trade-layout">
+          <section id="trade-list" class="trade-list" tabindex="-1" aria-label="按物品收纳的意向"></section>
+          <section id="trade-detail" class="trade-detail" tabindex="-1" aria-label="交接详情"></section>
+        </div>
+      </section>
+      <section id="page-profile" class="page" hidden><div id="profile-content"></div></section>
+      <section id="page-notices" class="page" hidden><div id="notices-content" class="notice-list"></div></section>
+      <footer class="main-footer"><span id="sync-state">正在连接…</span></footer>
+    </main>
+  </div>
+  <section id="login-view" class="login-view" aria-labelledby="login-title">
+    <div class="login-copy">
+      <span class="campus-label">南湖校区 / 桂子山校区</span>
+      <h1 id="login-title">校园闲置集市</h1>
+      <p>找一件需要的物品，约个地方见面。</p>
+      <svg class="parcel-art" viewBox="0 0 480 178" aria-hidden="true" focusable="false">
+        <defs>
+          <pattern id="floor-grid" width="52" height="30" patternUnits="userSpaceOnUse"><path d="m0 0 52 30m0-30L0 30" fill="none" stroke="#478384" stroke-width=".7"/></pattern>
+          <g id="parcel"><path fill="#eff1ec" d="m0 0 42-24 42 24-42 24z"/><path fill="#88b7ae" d="m0 0 42 24v44L0 44z"/><path fill="#316f70" d="m42 24 42-24v44L42 68z"/><path fill="var(--signal)" d="m17-10 9-5L68 9l-9 5z M59 14l9-5v13l-9 5z"/></g>
+        </defs>
+        <path fill="url(#floor-grid)" d="M0 88 152 0h160l168 96-142 82H156z"/>
+        <path d="m36 121 48 28 92-53 49 28 95-55 51 29 73-42" stroke="var(--signal)" fill="none" stroke-width="2" stroke-dasharray="6 4"/>
+        <g transform="translate(76 62)"><use href="#parcel"/></g>
+        <g transform="translate(174 85) scale(.68)"><use href="#parcel"/></g>
+        <g transform="translate(282 44)"><use href="#parcel"/></g>
+        <g fill="var(--signal)"><circle cx="36" cy="121" r="4"/><circle cx="444" cy="56" r="4"/></g>
+      </svg>
+    </div>
+    <div class="login-form auth-card">
+      <div class="auth-navigation" role="group" aria-label="登录方式">
+        <button type="button" data-auth="account" aria-controls="account-form" aria-pressed="true">账号登录</button>
+        <button type="button" data-auth="register" aria-controls="register-form" aria-pressed="false">注册</button>
+        <button type="button" data-auth="demo" aria-controls="demo-form" aria-pressed="false">课堂演示</button>
+      </div>
+      <p id="auth-transport" class="caption" hidden></p>
+      <p id="auth-notice" class="auth-notice" role="status" hidden></p>
+      <form id="account-form" class="auth-fields" method="post" action="/api/login">
+        <label for="login-name">用户名</label>
+        <input id="login-name" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="24">
+        <label for="login-password">密码</label>
+        <div class="password-input">
+          <input id="login-password" name="password" type="password" autocomplete="current-password" required maxlength="256">
+          <button type="button" class="password-toggle" data-password="login-password" aria-controls="login-password" aria-label="显示登录密码" aria-pressed="false">显示</button>
+        </div>
+        <button type="submit" class="primary wide">登录</button>
+      </form>
+      <form id="register-form" class="auth-fields" method="post" action="/api/register" hidden>
+        <label for="register-name">用户名</label>
+        <input id="register-name" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required pattern="[a-zA-Z0-9_]{3,24}" maxlength="24" aria-describedby="username-help">
+        <p id="username-help" class="caption">3–24 位英文字母、数字或下划线。</p>
+        <label for="register-password">设置密码</label>
+        <div class="password-input">
+          <input id="register-password" name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="256" aria-describedby="password-help">
+          <button type="button" class="password-toggle" data-password="register-password" aria-controls="register-password" aria-label="显示注册密码" aria-pressed="false">显示</button>
+        </div>
+        <p id="password-help" class="caption">使用 12–128 个字符的独立密码。</p>
+        <label for="confirm-password">确认密码</label>
+        <input id="confirm-password" type="password" autocomplete="new-password" required maxlength="256">
+        <label for="register-code">注册访问码</label>
+        <input id="register-code" name="accessCode" type="password" autocomplete="off" required maxlength="256">
+        <p class="caption">注册访问码由小组提供。</p>
+        <button type="submit" class="primary wide">创建账号</button>
+      </form>
+      <form id="demo-form" class="auth-fields" method="post" action="/api/login" hidden>
+        <label for="access-code">演示访问码</label>
+        <input id="access-code" name="accessCode" type="password" autocomplete="off" required maxlength="256">
+        <p class="caption">使用小组提供的访问码进入演示集市，体验虚构的买卖双方身份。</p>
+        <button type="submit" class="primary wide">进入演示</button>
+      </form>
+      <p id="login-error" class="form-error" role="alert" tabindex="-1"></p>
+    </div>
+  </section>
+  <dialog id="modal"><div class="modal-header"><h2 id="modal-title"></h2><button id="close-modal" class="icon-button" aria-label="关闭">×</button></div><div id="modal-content"></div></dialog>
+  <div id="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>

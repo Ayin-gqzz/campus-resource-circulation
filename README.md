@@ -4,6 +4,8 @@
 
 **当前版本提供基于统一 JDBC 数据层的 Swing Demo。** 四个示例身份可以在本机体验发布、搜索、多人意向、协商、流转和互评。正式业务功能按迭代计划继续开发。
 
+启动时添加 `--server` 可使用**网页版**。网页提供个人账号注册、登录和课堂访问码入口，两种模式各有独立集市。部署与账号配置见 [服务器演示版部署](docs/server-deployment.md)。
+
 ## 技术与目标
 
 - Java 17 及以上，Swing 图形界面。
@@ -14,7 +16,7 @@
 
 ## 快速开始
 
-本机已构建演示包时，可双击仓库根目录的 `启动校园循环.cmd`。启动器优先打开 `target/campus-resource-circulation-buy-sell.jar`，也兼容 Maven 构建的 `target/campus-resource-circulation-0.1.0-SNAPSHOT.jar`，并固定使用仓库内的 `data/demo.db`；无需解压 JAR，也无需修改文件关联。从 GitHub 下载源码后，先按下面的命令完成构建。
+本机已构建演示包时，可双击仓库根目录的 `启动校园循环.cmd`。启动器优先打开 Maven 构建的 `target/campus-resource-circulation-0.1.0-SNAPSHOT.jar`，也兼容 `target/campus-resource-circulation-server.jar` 的桌面启动模式，并固定使用仓库内的 `data/demo.db`。从 GitHub 下载源码后，先按下面的命令完成构建。
 
 安装 JDK 17+ 和 Maven 3.9+，确保 `java`、`mvn` 可在终端使用。
 
@@ -59,7 +61,7 @@ java -jar target/campus-resource-circulation-0.1.0-SNAPSHOT.jar
 
 以上是本机角色切换演示。每个身份只能查看自己参与的流转，样例地点用于演示；重启不会自动恢复这三条初始待处理意向。
 
-身份下拉框用于现场切换角色。正式注册与登录、收藏、管理后台和统计报表留在后续迭代。GitHub Actions 使用临时 SQLite 数据库验证流转、互评和重启后的数据持久化。
+桌面版的身份下拉框用于现场切换角色。网页版支持个人账号注册与登录。收藏、管理后台和统计报表留在后续迭代。GitHub Actions 使用临时 SQLite 数据库验证流转、互评和重启后的数据持久化。
 
 ## 项目结构
 

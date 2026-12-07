@@ -64,6 +64,7 @@ public final class DemoService {
 
     public List<Profile> profiles() {
         return users.findAllStudents().stream()
+                .filter(User::enabled)
                 .filter(user -> "DEMO_PROFILE".equals(user.passwordHash()))
                 .map(user -> new Profile(user.id(), switch (user.username()) {
                     case "student_lin" -> "林同学";
@@ -85,7 +86,7 @@ public final class DemoService {
                 .toList();
     }
 
-    public void publish(Profile owner, Draft draft) {
+    public long publish(Profile owner, Draft draft) {
         String title = required(draft.title(), 80, "物品名称");
         String description = required(draft.description(), 1000, "物品描述");
         require(draft.location() != null, "请填写交易校区和具体地点。");
@@ -97,12 +98,13 @@ public final class DemoService {
         ItemDraft itemDraft = new ItemDraft(draft.categoryId(), title, description,
                 ItemCondition.valueOf(draft.condition().name()),
                 edu.campus.circulation.domain.TradeType.valueOf(draft.type().name()), price, swap, List.of(), draft.quantity());
-        database.inWriteTransaction(() -> {
+        return database.inWriteTransaction(() -> {
             active(owner);
             require(categories.findById(draft.categoryId()).filter(category -> category.enabled()).isPresent(),
                     "该分类不可用。");
             long itemId = items.insert(owner.id(), itemDraft, Instant.now());
             require(items.setInitialMeetupLocation(itemId, draft.location(), draft.meetupAt()), "无法保存交易地点与时间。");
+            return itemId;
         });
     }
 
@@ -125,20 +127,31 @@ public final class DemoService {
         request(actor, itemId, message, 1);
     }
 
-    public void request(Profile actor, long itemId, String message, int quantity) {
+    public long request(Profile actor, long itemId, String message, int quantity) {
+        return request(actor, itemId, message, quantity, false);
+    }
+
+    public long requestFromWeb(Profile actor, long itemId, String message, int quantity) {
+        return request(actor, itemId, message, quantity, true);
+    }
+
+    private long request(Profile actor, long itemId, String message, int quantity, boolean separateDemo) {
         String body = required(message, 500, "留言");
         require(quantity >= 1 && quantity <= 9999, "申请数量须为 1–9999 件。");
-        database.inWriteTransaction(() -> {
-            active(actor);
+        return database.inWriteTransaction(() -> {
+            User requester = active(actor);
             var item = items.findById(itemId)
                     .filter(value -> value.status() == ItemStatus.AVAILABLE)
                     .orElseThrow(() -> new IllegalArgumentException("物品已不在架，请刷新列表。"));
-            require(users.findById(item.ownerId()).filter(User::enabled).isPresent(), "物品已不在架，请刷新列表。");
+            User owner = users.findById(item.ownerId()).filter(User::enabled)
+                    .orElseThrow(() -> new IllegalArgumentException("物品已不在架，请刷新列表。"));
+            require(!separateDemo || "DEMO_PROFILE".equals(requester.passwordHash()) == "DEMO_PROFILE".equals(owner.passwordHash()),
+                    "此物品属于另一个集市，请返回当前集市选择物品。");
             require(item.ownerId() != actor.id(), "不能对自己发布的物品发起意向。");
             require(item.meetupLocation() != null, "请等发布人补填交易地点后再发起意向。");
             require(quantity <= item.inventory().available(), "申请数量超过剩余库存，请刷新后重新选择。");
             try {
-                exchanges.insertWithFirstMessage(itemId, actor.id(), body, Instant.now(), quantity);
+                return exchanges.insertWithFirstMessage(itemId, actor.id(), body, Instant.now(), quantity);
             } catch (UniqueConstraintException duplicate) {
                 throw new IllegalArgumentException("你已经提交过待处理意向。", duplicate);
             }
@@ -158,11 +171,15 @@ public final class DemoService {
             return new Exchange(exchange.id(), item.id(), item.title(), item.ownerId(), exchange.requesterId(),
                     Status.valueOf(exchange.status().name()), firstMessage, stars, terms.location(),
                     terms.priceCents(), messages, negotiations.proposals(exchange.id()), pendingCount(item.id()),
-                    terms.meetupAt(), exchange.createdAt(), exchange.completedAt(), exchange.quantity(), item.inventory());
+                    terms.meetupAt(), exchange.createdAt(), exchange.completedAt(), exchange.quantity(), item.inventory(), terms.version());
         }).toList();
     }
 
     public void transition(Profile actor, long exchangeId, Action action) {
+        transition(actor, exchangeId, action, null);
+    }
+
+    public void transition(Profile actor, long exchangeId, Action action, Integer expectedTermsVersion) {
         database.inWriteTransaction(() -> {
             active(actor);
             Trade trade = trade(exchangeId, actor);
@@ -170,6 +187,7 @@ public final class DemoService {
             switch (action) {
                 case ACCEPT -> {
                     require(owner && trade.status() == ExchangeStatus.PENDING, "只有发布人可以接受待处理意向。");
+                    requireConfirmedTerms(exchangeId, trade, expectedTermsVersion);
                     require(trade.location() != null, "请先补填交易地点。");
                     requireFutureTime(trade.meetupAt());
                     require(trade.itemStatus() == ItemStatus.AVAILABLE
@@ -182,6 +200,7 @@ public final class DemoService {
                 }
                 case COMPLETE -> {
                     require(owner && trade.status() == ExchangeStatus.ACCEPTED, "只有发布人可以确认已接受的流转。");
+                    requireConfirmedTerms(exchangeId, trade, expectedTermsVersion);
                     require(trade.location() != null, "请先补填交易地点。");
                     require(trade.meetupAt() != null, "请先与对方协商交易时间。");
                     moveExchange(exchangeId, trade.status(), ExchangeStatus.COMPLETED);
@@ -191,17 +210,18 @@ public final class DemoService {
                     require(owner && trade.status() == ExchangeStatus.PENDING, "只有发布人可以拒绝待处理意向。");
                     moveExchange(exchangeId, trade.status(), ExchangeStatus.REJECTED);
                 }
-                case CANCEL -> {
-                    if (trade.status() != ExchangeStatus.ACCEPTED) {
-                        require(!owner && trade.status() == ExchangeStatus.PENDING, "当前意向不能撤回。");
-                    }
+                case WITHDRAW -> {
+                    require(!owner && trade.status() == ExchangeStatus.PENDING,
+                            "只有申请人可以撤回待处理意向，请刷新查看最新状态。");
                     moveExchange(exchangeId, trade.status(), ExchangeStatus.CANCELLED);
-                    if (trade.status() == ExchangeStatus.ACCEPTED) {
-                        syncItemState(trade.item());
-                        if (trade.inventory().available() == 0) {
-                            notifications.recordReopened(exchangeId, trade.item(), actor.id(), trade.owner(),
-                                    items.findById(trade.item()).orElseThrow().title(), Instant.now());
-                        }
+                }
+                case CANCEL -> {
+                    require(trade.status() == ExchangeStatus.ACCEPTED, "只有已预定的交易可以取消预定。");
+                    moveExchange(exchangeId, trade.status(), ExchangeStatus.CANCELLED);
+                    syncItemState(trade.item());
+                    if (trade.inventory().available() == 0) {
+                        notifications.recordReopened(exchangeId, trade.item(), actor.id(), trade.owner(),
+                                items.findById(trade.item()).orElseThrow().title(), Instant.now());
                     }
                 }
             }
@@ -269,13 +289,21 @@ public final class DemoService {
                     .filter(value -> value.id() == proposalId)
                     .orElseThrow(() -> new IllegalArgumentException("提案已处理，请刷新。"));
             require(proposal.proposerId() != actor.id(), "请由另一方确认提案。");
-            require(users.findById(proposal.proposerId()).filter(User::enabled).isPresent(), "提案人账号当前不可用。");
             if (agree) {
+                require(users.findById(proposal.proposerId()).filter(User::enabled).isPresent(), "提案人账号当前不可用。");
                 requireFutureTime(proposal.meetupAt());
                 require(negotiations.apply(proposal), "交易条件已变化，请重新协商。");
             }
             require(negotiations.resolve(proposalId, actor.id(), agree ? "AGREED" : "DECLINED", Instant.now()),
                     "提案已处理，请刷新。");
+        });
+    }
+
+    public void counterProposal(Profile actor, long exchangeId, long proposalId, Long priceCents,
+                                MeetupLocation location, Instant meetupAt) {
+        database.inWriteTransaction(() -> {
+            respondToProposal(actor, exchangeId, proposalId, false);
+            proposeTerms(actor, exchangeId, priceCents, location, meetupAt);
         });
     }
 
@@ -293,6 +321,11 @@ public final class DemoService {
     private static void requireOpen(Trade trade) {
         require(trade.status() == ExchangeStatus.PENDING || trade.status() == ExchangeStatus.ACCEPTED,
                 "当前流转已结束，可查看历史沟通记录。");
+    }
+
+    private void requireConfirmedTerms(long exchangeId, Trade trade, Integer expectedVersion) {
+        require(negotiations.pending(exchangeId).isEmpty(), "请先同意、拒绝或撤回待确认提案，再继续交易。");
+        require(expectedVersion == null || expectedVersion == trade.termsVersion(), "交易条件已更新，请刷新后重新确认。");
     }
 
     private int pendingCount(long itemId) {
@@ -341,7 +374,7 @@ public final class DemoService {
 
     public List<OwnedItem> myItems(Profile actor) {
         return items.findByOwner(actor.id()).stream()
-                .map(item -> new OwnedItem(item.title(), item.status(), item.meetupLocation(), item.meetupAt(), item.inventory()))
+                .map(item -> new OwnedItem(item.id(), item.title(), item.status(), item.meetupLocation(), item.meetupAt(), item.inventory()))
                 .toList();
     }
 
@@ -352,11 +385,12 @@ public final class DemoService {
         require(item.ownerId() == actor.id() || exchange.requesterId() == actor.id(), "记录不存在或你无权操作。");
         var terms = negotiations.terms(exchangeId);
         return new Trade(item.id(), item.ownerId(), exchange.requesterId(), exchange.status(),
-                terms.location(), terms.meetupAt(), exchange.quantity(), item.inventory(), item.status());
+                terms.location(), terms.meetupAt(), exchange.quantity(), item.inventory(), item.status(), terms.version());
     }
 
-    private void active(Profile actor) {
-        require(users.findById(actor.id()).filter(User::enabled).isPresent(), "当前演示身份不可用。");
+    private User active(Profile actor) {
+        return users.findById(actor.id()).filter(User::enabled)
+                .orElseThrow(() -> new IllegalArgumentException("当前账号不可用。"));
     }
 
     private void syncItemState(long itemId) {
@@ -392,7 +426,7 @@ public final class DemoService {
     }
 
     private record Trade(long item, long owner, long requester, ExchangeStatus status, MeetupLocation location,
-                         Instant meetupAt, int quantity, Inventory inventory, ItemStatus itemStatus) {}
+                         Instant meetupAt, int quantity, Inventory inventory, ItemStatus itemStatus, int termsVersion) {}
 
     public record Profile(long id, String label) {
         public static final Profile LIN = new Profile(1, "林同学");
@@ -450,7 +484,7 @@ public final class DemoService {
     }
 
     public enum Action {
-        ACCEPT, REJECT, COMPLETE, CANCEL
+        ACCEPT, REJECT, COMPLETE, WITHDRAW, CANCEL
     }
 
     public record Category(long id, String name) {
@@ -479,7 +513,7 @@ public final class DemoService {
     public record Exchange(long id, long itemId, String itemTitle, long ownerId, long requesterId, Status status,
             String message, Integer stars, MeetupLocation location, Long priceCents,
             List<ExchangeMessage> messages, List<Proposal> proposals, int pendingCount, Instant meetupAt,
-            Instant createdAt, Instant completedAt, int quantity, Inventory inventory) {}
+            Instant createdAt, Instant completedAt, int quantity, Inventory inventory, int termsVersion) {}
 
     public record Credit(int count, double average) {}
 
@@ -490,6 +524,6 @@ public final class DemoService {
         }
     }
 
-    public record OwnedItem(String title, ItemStatus status, MeetupLocation location, Instant meetupAt, Inventory inventory) {}
+    public record OwnedItem(long id, String title, ItemStatus status, MeetupLocation location, Instant meetupAt, Inventory inventory) {}
 
 }

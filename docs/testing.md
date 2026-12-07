@@ -17,7 +17,9 @@ Maven 使用 JUnit 5 和 Surefire，GitHub Actions 执行 `mvn clean verify`。�
 
 ## 数据层集成测试
 
-仓储测试位于 `src/test/java/edu/campus/circulation/repository`，均在 `@TempDir` 下创建临时 SQLite 库，不触碰成员的真实数据库。执行命令为 `mvn test`；仓储测试共 52 个用例，连同服务和界面回归测试共 74 个用例（含参数化展开）。
+仓储测试位于 `src/test/java/edu/campus/circulation/repository`，均在 `@TempDir` 下创建临时 SQLite 库，不触碰成员的真实数据库。执行命令为 `mvn test`。仓储测试共 52 个用例，连同服务、界面和 HTTP 回归测试共 86 个用例（含参数化展开）。
+
+HTTP 适配层有 `DemoHttpServerTest` 的 11 项测试，覆盖个人账号注册、大小写重名、随机盐、停用后的会话失效、访问码模式、两个集市的读写隔离、两件库存交易闭环、发布持久化、旧物品交易地点补填的权限，以及请求重试和回滚。服务器运行与验收方法见 [服务器演示版部署](server-deployment.md)。
 
 | 测试类 | 用例数 | 覆盖范围 |
 | --- | --- | --- |
@@ -30,8 +32,8 @@ Maven 使用 JUnit 5 和 Surefire，GitHub Actions 执行 `mvn clean verify`。�
 
 ### 初始化、连接与事务（UserAndCategoryRepositoryTest）
 
-- 从 classpath 载入脚本，`user_version = 6`、12 张表。重复初始化时保留已有数据。
-- `user_version` 为 7 或 99 时抛出 `DataAccessException`，版本值不被改写。
+- 从 classpath 载入脚本，`user_version = 7`、13 张表。重复初始化时保留已有数据。
+- `user_version` 为 8 或 99 时抛出 `DataAccessException`，版本值不被改写。
 - 库中已存在同名 `categories` 表导致建表中途失败时整体回滚，`user_version` 仍为 0 且没有 `users` 表。
 - 普通连接与事务连接都满足 `PRAGMA foreign_keys = 1`、`PRAGMA busy_timeout = 5000`，外键违例抛 `ForeignKeyException`。
 - `inWriteTransaction` 在执行工作前已取得写锁：另一连接关闭 busy_timeout 后写入返回错误码 5。
@@ -74,7 +76,7 @@ Maven 使用 JUnit 5 和 Surefire，GitHub Actions 执行 `mvn clean verify`。�
 | R07 管理 | 分类启用过滤与历史系数保留、账号停用后物品从检索隐藏；停用连带取消意向由服务层组合仓储方法完成 |
 | R08 质量 | 多表写操作在同一事务提交、失败整体回滚、SQL 异常按唯一 / 外键 / 其他分类 |
 
-跨表权限规则由服务层校验。Demo 集成测试已覆盖禁止对本人发布的物品提交意向、请求方不能接受意向、禁止提前及重复评价。正式账号与管理权限留待对应业务服务实现时补测。
+跨表权限规则由服务层校验。Demo 集成测试已覆盖禁止对本人发布的物品提交意向、请求方不能接受意向、禁止提前及重复评价。网页账号权限由 HTTP 集成测试验证，管理后台权限留待实现后补测。
 
 ### 沟通与条件协商（NegotiationTest）
 

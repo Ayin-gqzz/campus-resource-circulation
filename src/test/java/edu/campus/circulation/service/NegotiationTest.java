@@ -82,7 +82,7 @@ class NegotiationTest {
         assertThrows(IllegalArgumentException.class, () -> service.withdrawProposal(CHEN, id, second));
         service.withdrawProposal(LIN, id, second);
         service.proposeTerms(CHEN, id, null, place);
-        service.transition(CHEN, id, DemoService.Action.CANCEL);
+        service.transition(CHEN, id, DemoService.Action.WITHDRAW);
         var history = service.history(LIN).get(0);
         assertEquals(java.util.List.of("DECLINED", "WITHDRAWN", "EXPIRED"),
                 history.proposals().stream().map(value -> value.status()).toList());

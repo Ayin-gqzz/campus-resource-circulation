@@ -1,0 +1,16 @@
+[Unit]
+Description=Campus listing speech recognition (sherpa-onnx)
+After=network.target
+
+[Service]
+User=campusapp
+WorkingDirectory=/opt/campus-asr
+Environment=PYTHONPATH=/opt/campus-asr/lib
+ExecStart=/usr/bin/python3 /opt/campus-asr/transcribe.py
+Restart=on-failure
+NoNewPrivileges=true
+ProtectSystem=strict
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

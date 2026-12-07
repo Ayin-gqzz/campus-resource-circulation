@@ -158,6 +158,7 @@ public final class DemoWindow extends JFrame {
     private List<Item> items = List.of();
     private List<Exchange> exchanges = List.of();
     private boolean busy;
+    private boolean updatingFilters;
 
     public static void open(DemoService service, Path file, List<Profile> profiles) {
         DemoStyle.install();
@@ -213,12 +214,17 @@ public final class DemoWindow extends JFrame {
             refresh();
         });
         marketTable.getSelectionModel().addListSelectionListener(event -> updateSelection());
-        historyTable.getSelectionModel().addListSelectionListener(event -> updateSelection());
+        historyTable.getSelectionModel().addListSelectionListener(event -> {
+            if (!event.getValueIsAdjusting()) updateSelection();
+        });
         noticeTable.getSelectionModel().addListSelectionListener(event -> updateNoticeSelection());
         runTask(service::categories, values -> {
             categories = values;
             categoryFilter.addItem(new Category(0, "全部分类"));
             values.forEach(categoryFilter::addItem);
+            categoryFilter.addActionListener(event -> {
+                if (!updatingFilters) refresh();
+            });
             refresh();
         });
     }
@@ -281,8 +287,14 @@ public final class DemoWindow extends JFrame {
 
     private JPanel marketPanel() {
         JButton search = new Button("搜索", Role.SECONDARY);
+        JButton reset = new Button("清除筛选", Role.SECONDARY);
         search.addActionListener(event -> refresh());
         keyword.addActionListener(event -> refresh());
+        reset.addActionListener(event -> {
+            if (busy) return;
+            resetMarketFilters("");
+            refresh();
+        });
         publish.addActionListener(event -> publishItem());
         request.addActionListener(event -> requestItem());
         fillMarketLocation.addActionListener(event -> fillLocation(selected(marketTable, items).id()));
@@ -294,7 +306,7 @@ public final class DemoWindow extends JFrame {
         categoryFilter.getAccessibleContext().setAccessibleName("物品分类");
         JPanel tools = new JPanel(new BorderLayout(8, 0));
         tools.add(keyword, BorderLayout.CENTER);
-        JPanel searchControls = bar(categoryFilter, search);
+        JPanel searchControls = bar(categoryFilter, search, reset);
         tools.add(searchControls, BorderLayout.EAST);
         return view(marketBanner(), listing("在架物品", tools, marketTable, marketEmpty),
                 inspector("物品详情", itemTitle, itemLocation, itemDetails, request, fillMarketLocation));
@@ -306,7 +318,12 @@ public final class DemoWindow extends JFrame {
         accept.addActionListener(event -> transition(Action.ACCEPT));
         reject.addActionListener(event -> transition(Action.REJECT));
         complete.addActionListener(event -> transition(Action.COMPLETE));
-        cancel.addActionListener(event -> transition(Action.CANCEL));
+        cancel.addActionListener(event -> {
+            Exchange exchange = selectedExchange();
+            if (exchange != null) {
+                transition(exchange.status() == Status.PENDING ? Action.WITHDRAW : Action.CANCEL);
+            }
+        });
         review.addActionListener(event -> reviewPeer());
         historyTable.getAccessibleContext().setAccessibleDescription("点击物品行或按回车展开收起意向，点击子行对方姓名查看资料。");
         historyTable.getInputMap().put(KeyStroke.getKeyStroke("ENTER"), "viewPeerProfile");
@@ -358,6 +375,15 @@ public final class DemoWindow extends JFrame {
         messageInput.setLineWrap(true);
         messageInput.setWrapStyleWord(true);
         messageInput.getAccessibleContext().setAccessibleName("发送沟通留言");
+        messageInput.setToolTipText("Ctrl+Enter 发送，Enter 换行");
+        sendMessage.setToolTipText("发送（Ctrl+Enter）");
+        messageInput.getInputMap().put(KeyStroke.getKeyStroke("ctrl ENTER"), "sendConversation");
+        messageInput.getActionMap().put("sendConversation", new AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent event) {
+                if (sendMessage.isEnabled()) sendConversationMessage();
+            }
+        });
         messageInput.setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 8));
         JPanel detail = inspector("交接详情", exchangeTitle, exchangeLocation, exchangeDetails,
                 agreeProposal, declineProposal, withdrawProposal, accept, complete, review,
@@ -548,32 +574,54 @@ public final class DemoWindow extends JFrame {
         return pane;
     }
 
+    private void resetMarketFilters(String text) {
+        updatingFilters = true;
+        try {
+            keyword.setText(text);
+            categoryFilter.setSelectedIndex(0);
+        } finally {
+            updatingFilters = false;
+        }
+    }
+
     private void refresh() {
+        refresh(null, null);
+    }
+
+    private void refresh(Long targetItem, Long targetExchange) {
         Profile profile = profile();
         Category category = (Category) categoryFilter.getSelectedItem();
         String filter = keyword.getText();
-        Item previousItem = selected(marketTable, items);
-        Exchange previousExchange = selectedExchange();
-        var previousGroup = selectedHistoryRow();
         Notice previousNotice = selected(noticeTable, notices);
         runTask(() -> new Snapshot(service.market(filter, category == null || category.id() == 0 ? null : category.id()),
                 service.history(profile), service.credit(profile), service.myItems(profile), service.joinedAt(profile),
                 service.notifications(profile)), snapshot -> {
+            Item previousItem = selected(marketTable, items);
+            Exchange previousExchange = selectedExchange();
+            var previousGroup = selectedHistoryRow();
+            boolean targetFound = false;
             marketModel.setRowCount(0);
-            historyModel.setRowCount(0);
             items = snapshot.items();
             exchanges = snapshot.exchanges();
             for (Item item : items) {
                 marketModel.addRow(new Object[]{new ListingCell(item.title(), item.category() + " · 余 " + item.inventory().available() + " 件"
                         + (item.pendingCount() == 0 ? "" : " · " + item.pendingCount() + " 人意向")),
                     terms(item), appointmentCell(item.location(), item.meetupAt())});
-                if (previousItem != null && previousItem.id() == item.id()) {
+                if (targetItem != null ? item.id() == targetItem : previousItem != null && previousItem.id() == item.id()) {
                     int row = marketModel.getRowCount() - 1;
                     marketTable.setRowSelectionInterval(row, row);
+                    marketTable.scrollRectToVisible(marketTable.getCellRect(row, 0, true));
+                    targetFound = true;
                 }
             }
-            rebuildHistory(previousExchange == null ? null : previousExchange.id(),
-                    previousGroup == null ? null : previousGroup.itemId());
+            Long exchangeId = targetExchange;
+            if (targetExchange != null) {
+                exchanges.stream().filter(exchange -> exchange.id() == targetExchange).findFirst()
+                        .ifPresent(exchange -> expandedItems.add(exchange.itemId()));
+            } else if (previousExchange != null) {
+                exchangeId = previousExchange.id();
+            }
+            rebuildHistory(exchangeId, previousGroup == null ? null : previousGroup.itemId());
             notices = snapshot.notices();
             noticeModel.setRowCount(0);
             for (Notice notice : notices) {
@@ -602,7 +650,9 @@ public final class DemoWindow extends JFrame {
                 ownedModel.addRow(new Object[]{new ListingCell(item.title(), inventoryText(item.inventory())),
                         item.status(), appointmentCell(item.location(), item.meetupAt())});
             }
-            status.setText("集市结果 " + items.size() + " 件   ·   " + profile + "的流转 " + exchanges.size() + " 条");
+            status.setText(targetItem != null && !targetFound ? "提醒中的物品目前不在架。"
+                    : targetExchange != null ? "意向已提交，发布人接受前可撤回。"
+                    : "集市结果 " + items.size() + " 件   ·   " + profile + "的流转 " + exchanges.size() + " 条");
             updateSelection();
             updateNoticeSelection();
         });
@@ -636,6 +686,17 @@ public final class DemoWindow extends JFrame {
     }
 
     private void rebuildHistory(Long exchangeId, Long itemId) {
+        var selection = historyTable.getSelectionModel();
+        selection.setValueIsAdjusting(true);
+        try {
+            rebuildHistoryRows(exchangeId, itemId);
+        } finally {
+            selection.setValueIsAdjusting(false);
+        }
+        updateSelection();
+    }
+
+    private void rebuildHistoryRows(Long exchangeId, Long itemId) {
         historyTable.clearSelection();
         historyRows = List.of();
         historyModel.setRowCount(0);
@@ -658,8 +719,10 @@ public final class DemoWindow extends JFrame {
                 if (exchangeId != null && exchangeId == exchange.id()) selection = i;
             }
         }
-        if (selection >= 0) historyTable.setRowSelectionInterval(selection, selection);
-        updateSelection();
+        if (selection >= 0) {
+            historyTable.setRowSelectionInterval(selection, selection);
+            historyTable.scrollRectToVisible(historyTable.getCellRect(selection, 0, true));
+        }
     }
 
     private void updateNoticeSelection() {
@@ -684,11 +747,10 @@ public final class DemoWindow extends JFrame {
             return null;
         }, ignored -> {
             if (viewItem) {
-                keyword.setText(notice.itemTitle());
-                categoryFilter.setSelectedIndex(0);
+                resetMarketFilters("");
                 showPage("market", marketNav);
             }
-            refresh();
+            refresh(viewItem ? notice.itemId() : null, null);
         });
     }
 
@@ -738,6 +800,7 @@ public final class DemoWindow extends JFrame {
         Status state = exchange == null ? null : exchange.status();
         boolean hasLocation = exchange != null && exchange.location() != null;
         boolean hasTime = exchange != null && exchange.meetupAt() != null;
+        boolean futureTime = hasTime && exchange.meetupAt().isAfter(Instant.now());
         boolean open = state == Status.PENDING || state == Status.ACCEPTED;
         Proposal proposal = exchange == null ? null : pendingProposal(exchange);
         boolean ownProposal = proposal != null && proposal.proposerId() == profile.id();
@@ -747,16 +810,19 @@ public final class DemoWindow extends JFrame {
         agreeProposal.setVisible(open && proposal != null && !ownProposal);
         declineProposal.setVisible(agreeProposal.isVisible());
         withdrawProposal.setVisible(open && ownProposal);
-        agreeProposal.setEnabled(!busy);
+        agreeProposal.setEnabled(!busy && proposal != null && proposal.meetupAt() != null
+                && proposal.meetupAt().isAfter(Instant.now()));
         declineProposal.setEnabled(!busy);
         withdrawProposal.setEnabled(!busy);
         boolean enoughStock = exchange != null && exchange.quantity() <= exchange.inventory().available();
-        accept.setEnabled(!busy && owner && state == Status.PENDING && hasLocation && hasTime && enoughStock);
-        accept.setToolTipText(!hasTime ? "请先通过协商条件，由双方确认交易时间"
+        accept.setEnabled(!busy && owner && state == Status.PENDING && hasLocation && futureTime && enoughStock && proposal == null);
+        accept.setToolTipText(proposal != null ? "请先处理待确认的提案"
+                : !futureTime ? "请先通过协商条件，由双方确认未来的交易时间"
                 : enoughStock ? "仅锁定这笔申请的数量，剩余库存继续出售" : "剩余库存不足，请刷新或等待库存释放");
         reject.setEnabled(!busy && owner && state == Status.PENDING);
-        complete.setEnabled(!busy && owner && state == Status.ACCEPTED && hasLocation && hasTime);
-        complete.setToolTipText(hasTime ? "确认双方已在线下完成交接" : "请先通过协商条件，由双方确认交易时间");
+        complete.setEnabled(!busy && owner && state == Status.ACCEPTED && hasLocation && hasTime && proposal == null);
+        complete.setToolTipText(proposal != null ? "请先处理待确认的提案"
+                : hasTime ? "确认双方已在线下完成交接" : "请先通过协商条件，由双方确认交易时间");
         fillHistoryLocation.setEnabled(!busy && owner && !hasLocation
                 && (state == Status.PENDING || state == Status.ACCEPTED));
         cancel.setEnabled(!busy && (state == Status.ACCEPTED || (!owner && state == Status.PENDING)));
@@ -976,8 +1042,7 @@ public final class DemoWindow extends JFrame {
                 service.publish(actor, draft);
                 return null;
             }, ignored -> {
-                keyword.setText("");
-                categoryFilter.setSelectedIndex(0);
+                resetMarketFilters("");
                 refresh();
             });
             return;
@@ -1014,13 +1079,11 @@ public final class DemoWindow extends JFrame {
                 continue;
             }
             Profile actor = profile();
-            runTask(() -> {
-                service.request(actor, item.id(), message.getText(), requested);
-                return null;
-            }, ignored -> {
+            String body = message.getText();
+            runTask(() -> service.request(actor, item.id(), body, requested), exchangeId -> {
                 setHistorySide(ExchangeGroups.Side.BUY);
                 showPage("history", historyNav);
-                refresh();
+                refresh(null, exchangeId);
             });
             return;
         }
@@ -1042,14 +1105,21 @@ public final class DemoWindow extends JFrame {
             return;
         }
         if (action == Action.COMPLETE && !confirm(new Object[]{"确认双方已在线下完成交接？",
-                exchangeTermsText(exchange),
-                pendingProposal(exchange) == null ? "" : "待处理的协商提案将随流转结束而失效。"},
+                exchangeTermsText(exchange)},
                 "确认交接", "确认完成")) {
+            return;
+        }
+        if (action == Action.WITHDRAW && !confirm("撤回这条意向？沟通记录会保留，也可以重新申请。",
+                "撤回意向", "确认撤回")) {
+            return;
+        }
+        if (action == Action.CANCEL && !confirm("取消「" + exchange.itemTitle() + "」的预定？将释放 "
+                + exchange.quantity() + " 件库存。", "取消预定", "确认取消预定")) {
             return;
         }
         Profile actor = profile();
         runTask(() -> {
-            service.transition(actor, exchange.id(), action);
+            service.transition(actor, exchange.id(), action, exchange.termsVersion());
             return null;
         }, ignored -> refresh());
     }

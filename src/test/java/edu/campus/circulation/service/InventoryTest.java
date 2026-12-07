@@ -29,10 +29,11 @@ class InventoryTest {
         var zhou = service.profiles().stream().filter(p -> p.label().equals("周同学")).findFirst().orElseThrow();
         var item = service.market("多件演示", null).get(0);
         assertEquals(new Inventory(5, 0, 0), item.inventory());
-        service.request(CHEN, item.id(), "要两本", 2);
+        long createdExchangeId = service.request(CHEN, item.id(), "要两本", 2);
         service.request(wang, item.id(), "要一本", 1);
         service.request(zhou, item.id(), "要两本", 2);
         var chen = order(service, CHEN, item.id());
+        assertEquals(chen.id(), createdExchangeId);
         var other = order(service, wang, item.id());
         var last = order(service, zhou, item.id());
         service.proposeTerms(CHEN, chen.id(), 400L, chen.location(), chen.meetupAt());
@@ -83,8 +84,8 @@ class InventoryTest {
         var executor = Executors.newFixedThreadPool(2);
         var start = new CountDownLatch(1);
         try {
-            java.util.concurrent.Callable<Boolean> acceptA = () -> acceptAfter(start, service, a);
-            java.util.concurrent.Callable<Boolean> acceptB = () -> acceptAfter(start, service, b);
+            java.util.concurrent.Callable<Boolean> acceptA = () -> transitionAfter(start, service, LIN, a, ACCEPT);
+            java.util.concurrent.Callable<Boolean> acceptB = () -> transitionAfter(start, service, LIN, b, ACCEPT);
             var first = executor.submit(acceptA);
             var second = executor.submit(acceptB);
             start.countDown();
@@ -126,9 +127,34 @@ class InventoryTest {
         return service.history(profile).stream().filter(e -> e.itemId() == item).findFirst().orElseThrow();
     }
 
-    private static boolean acceptAfter(CountDownLatch start, DemoService service, long exchange) throws Exception {
+    @Test
+    void acceptingAndWithdrawingTheSameOrderHaveExactlyOneWinner() throws Exception {
+        Path file = directory.resolve("withdraw-race.db");
+        var buyer = new DemoService(DemoDatabase.open(file));
+        var seller = new DemoService(DemoDatabase.open(file));
+        var item = buyer.market("多件演示", null).get(0);
+        long exchange = buyer.request(CHEN, item.id(), "申请两件", 2);
+        var start = new CountDownLatch(1);
+        var executor = Executors.newFixedThreadPool(2);
+        try {
+            var withdraw = executor.submit(() -> transitionAfter(start, buyer, CHEN, exchange, WITHDRAW));
+            var accept = executor.submit(() -> transitionAfter(start, seller, LIN, exchange, ACCEPT));
+            start.countDown();
+            boolean withdrawn = withdraw.get(10, TimeUnit.SECONDS);
+            assertNotEquals(withdrawn, accept.get(10, TimeUnit.SECONDS));
+            var result = order(seller, LIN, item.id());
+            assertEquals(withdrawn ? CANCELLED : ACCEPTED, result.status());
+            assertEquals(new Inventory(5, withdrawn ? 0 : 2, 0), result.inventory());
+            assertEquals("申请两件", result.messages().get(0).body());
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    private static boolean transitionAfter(CountDownLatch start, DemoService service, DemoService.Profile actor,
+                                           long exchange, DemoService.Action action) throws Exception {
         start.await();
-        try { service.transition(LIN, exchange, ACCEPT); return true; }
-        catch (IllegalArgumentException insufficient) { return false; }
+        try { service.transition(actor, exchange, action); return true; }
+        catch (IllegalArgumentException rejected) { return false; }
     }
 }

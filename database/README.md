@@ -12,6 +12,10 @@
 
 [006_inventory.sql](006_inventory.sql) 将版本 5 升级到版本 6，为物品与意向添加数量，旧记录均按 1 件迁移，并移除每件物品只能存在一条成功流转的索引。预定数与成交数由相应状态的意向数量求和，余量为发布数减去两者；不额外保存重复计数。接受与完成的 UPDATE 同时检查容量，服务层在写事务中重算物品状态；库存不足返回 false，整笔动作不生效。
 
+[007_web_action_receipts.sql](007_web_action_receipts.sql) 将版本 6 升级到版本 7，增加网页写操作的请求编号、请求摘要和到期时间。操作与收据在同一事务提交。收据保留 24 小时，到期记录在下一次带编号的写操作中清理。
+
+[008_item_galleries.sql](008_item_galleries.sql) 将网页版数据库从版本 7 升级到版本 8，为每件物品保存相册和相册版本。
+
 ## 数据表
 
 | 表 | 主要关系及约束 |
@@ -26,6 +30,8 @@
 | `exchange_proposals` | 保存提案人、拟定条件、状态、提交及处理时间、处理人；每笔流转最多一个待回复提案。 |
 | `reviews` | 每条流转中每个评价人最多一条记录，星级限制在 1–5。 |
 | `notifications` | 关联接收人、物品和触发取消的流转，唯一约束防止同次取消重复通知同一人；保留正文、创建及已读时间。 |
+| `web_action_receipts` | 以请求编号为主键，仅保存摘要和到期时间，用于识别已完成的重试。 |
+| `item_galleries` | 以物品编号为主键，保存图片列表与相册版本，删除物品时级联删除。 |
 
 表结构通过外键、唯一索引、状态枚举和字段检查约束单表数据。服务层验证跨表规则，包括禁止对本人发布的物品发起意向、留言人和评价人必须是参与者、评价只能在完成后提交。物品锁定后不允许编辑分类或交易条件，完成后的物品保留分类 ID。统计按历史分类 ID 分组，显示当前分类名和当前有来源的系数，导出固定本次报告使用的系数。系数缺失的流转只计入数量。
 
@@ -40,10 +46,12 @@ sqlite3 week-01.db ".read database/003_exchange_negotiations.sql"
 sqlite3 week-01.db ".read database/004_notifications.sql"
 sqlite3 week-01.db ".read database/005_meetup_time.sql"
 sqlite3 week-01.db ".read database/006_inventory.sql"
+sqlite3 week-01.db ".read database/007_web_action_receipts.sql"
+sqlite3 week-01.db ".read database/008_item_galleries.sql"
 sqlite3 week-01.db "PRAGMA user_version; PRAGMA foreign_key_check;"
 ```
 
-六份脚本按顺序执行后，`user_version` 返回 `6`，外键检查没有结果。已有数据库由应用按版本执行后续迁移。
+八份脚本按顺序执行后，`user_version` 返回 `8`，外键检查没有结果。已有数据库由应用按版本执行后续迁移。
 
 ### 应用初始化（DatabaseManager）
 
@@ -51,13 +59,9 @@ sqlite3 week-01.db "PRAGMA user_version; PRAGMA foreign_key_check;"
 
 | `user_version` | 行为 |
 | --- | --- |
-| `0` | 按顺序执行六个脚本，完成后版本为 6 |
-| `1` | 执行地点、协商、提醒、时间与库存迁移，保留旧数据 |
-| `2` | 执行协商、提醒、时间与库存迁移，保留旧数据 |
-| `3` | 执行提醒、时间与库存迁移，保留旧数据 |
-| `4` | 执行时间与库存迁移，保留旧数据 |
-| `5` | 执行库存迁移，保留旧数据 |
-| `6` | 直接返回，重复调用不产生副作用 |
+| `0` | 按顺序执行八份脚本，完成后版本为 8 |
+| `1` 至 `7` | 按顺序执行当前版本之后的迁移，保留旧数据 |
+| `8` | 直接返回，重复调用不产生副作用 |
 | 其他 | 抛出 `DataAccessException`，消息为 `Unsupported database version: <版本>`，不修改数据库 |
 
 应用优先从 classpath 的 `/database/` 读取脚本，并在同一事务中执行建表与版本更新。命令行单独执行脚本时使用脚本里的事务语句。执行失败时回滚并保留升级前的数据库版本。
