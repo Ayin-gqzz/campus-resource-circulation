@@ -18,6 +18,8 @@
 
 [009_item_building.sql](009_item_building.sql) 将版本 8 升级到版本 9，为物品增加可空的楼栋编号 `building_code`。地图分支的旧版 7 已有该字段，应用升级时保留已选楼栋，并补建网页收据表和相册表。
 
+[010_exchange_audit.sql](010_exchange_audit.sql) 将数据库升级到版本 10，新增 `exchange_audit_log`。新操作记录流转编号、操作者、前后状态、数量、约定单价和时间，与交易写入一起提交。已有流转补记一条 `IMPORTED` 快照，时间为迁移时间，操作者为空。按流转编号和日志 ID 排序即可读取该笔交易的事件顺序。
+
 ## 数据表
 
 | 表 | 主要关系及约束 |
@@ -51,10 +53,11 @@ sqlite3 week-01.db ".read database/006_inventory.sql"
 sqlite3 week-01.db ".read database/007_web_action_receipts.sql"
 sqlite3 week-01.db ".read database/008_item_galleries.sql"
 sqlite3 week-01.db ".read database/009_item_building.sql"
+sqlite3 week-01.db ".read database/010_exchange_audit.sql"
 sqlite3 week-01.db "PRAGMA user_version; PRAGMA foreign_key_check;"
 ```
 
-九份脚本按顺序执行后，`user_version` 返回 `9`，外键检查没有结果。已有数据库由应用按版本执行后续迁移。
+十份脚本按顺序执行后，`user_version` 返回 `10`，外键检查没有结果。已有数据库由应用按版本执行后续迁移。
 
 ### 应用初始化（DatabaseManager）
 
@@ -62,9 +65,9 @@ sqlite3 week-01.db "PRAGMA user_version; PRAGMA foreign_key_check;"
 
 | `user_version` | 行为 |
 | --- | --- |
-| `0` | 按顺序执行九份脚本，完成后版本为 9 |
-| `1` 至 `8` | 按顺序执行当前版本之后的迁移，保留旧数据 |
-| `9` | 直接返回，重复调用不产生副作用 |
+| `0` | 按顺序执行十份脚本，完成后版本为 10 |
+| `1` 至 `9` | 按顺序执行当前版本之后的迁移，保留旧数据 |
+| `10` | 直接返回，重复调用不产生副作用 |
 | 其他 | 抛出 `DataAccessException`，消息为 `Unsupported database version: <版本>`，不修改数据库 |
 
 应用优先从 classpath 的 `/database/` 读取脚本，并在同一事务中执行建表与版本更新。命令行单独执行脚本时使用脚本里的事务语句。执行失败时回滚并保留升级前的数据库版本。

@@ -61,7 +61,27 @@ public final class JdbcExchangeRepository implements ExchangeRepository {
                 return null;
             });
             insertMessage(exchangeId, requesterId, firstMessageBody, now);
+            recordAudit(exchangeId, requesterId, "REQUEST", null, now);
             return exchangeId;
+        });
+    }
+
+    public void recordAudit(long id, long actorId, String action, ExchangeStatus previous, Instant time) {
+        database.executeWithConnection(connection -> {
+            try (var statement = connection.prepareStatement("""
+                    INSERT INTO exchange_audit_log
+                        (exchange_id, actor_id, action, previous_status, current_status, quantity, unit_price_cents, occurred_at)
+                    SELECT e.id, ?, ?, ?, e.status, e.quantity, t.price_cents, ?
+                    FROM exchanges e LEFT JOIN exchange_terms t ON t.exchange_id = e.id WHERE e.id = ?
+                    """)) {
+                statement.setLong(1, actorId);
+                statement.setString(2, action);
+                statement.setString(3, previous == null ? null : previous.name());
+                statement.setString(4, UtcTimestamps.format(time));
+                statement.setLong(5, id);
+                if (statement.executeUpdate() != 1) throw new DataAccessException("无法保存交易日志");
+            }
+            return null;
         });
     }
 

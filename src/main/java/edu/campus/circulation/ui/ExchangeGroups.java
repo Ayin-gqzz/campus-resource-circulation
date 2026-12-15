@@ -3,6 +3,7 @@ package edu.campus.circulation.ui;
 import edu.campus.circulation.service.DemoService.Exchange;
 import edu.campus.circulation.service.DemoService.Status;
 import java.util.ArrayList;
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Set;
@@ -12,6 +13,40 @@ final class ExchangeGroups {
     private ExchangeGroups() {}
 
     enum Side { BUY, SELL }
+    enum Filter {
+        ALL("全部"), ATTENTION("待我处理"), OPEN("进行中"), CLOSED("已结束");
+
+        final String label;
+
+        Filter(String label) { this.label = label; }
+
+        boolean includes(Exchange exchange, long actor, Instant now) {
+            return switch (this) {
+                case ALL -> true;
+                case ATTENTION -> !attention(exchange, actor, now).isEmpty();
+                case OPEN -> isOpen(exchange);
+                case CLOSED -> !isOpen(exchange);
+            };
+        }
+    }
+
+    static boolean isOpen(Exchange exchange) {
+        return exchange.status() == Status.PENDING || exchange.status() == Status.ACCEPTED;
+    }
+
+    static String attention(Exchange exchange, long actor, Instant now) {
+        for (var proposal : exchange.proposals()) {
+            if ("PENDING".equals(proposal.status())) {
+                return isOpen(exchange) && proposal.proposerId() != actor ? "待确认新条件" : "";
+            }
+        }
+        if (exchange.ownerId() == actor) {
+            if (exchange.status() == Status.PENDING) return "待处理意向";
+            if (exchange.status() == Status.ACCEPTED && exchange.location() != null
+                    && exchange.meetupAt() != null && !exchange.meetupAt().isAfter(now)) return "待确认交接";
+        }
+        return exchange.status() == Status.COMPLETED && exchange.stars() == null ? "待评价" : "";
+    }
 
     static List<Exchange> forSide(List<Exchange> exchanges, long actorId, Side side) {
         return exchanges.stream().filter(exchange -> side == Side.BUY

@@ -54,6 +54,7 @@
                     <include>007_web_action_receipts.sql</include>
                     <include>008_item_galleries.sql</include>
                     <include>009_item_building.sql</include>
+                    <include>010_exchange_audit.sql</include>
                 </includes>
             </resource>
         </resources>

@@ -2,8 +2,6 @@
 setlocal
 cd /d "%~dp0"
 set "DEMO_JAR=%~dp0target\campus-resource-circulation-0.1.0-SNAPSHOT.jar"
-if not exist "%DEMO_JAR%" set "DEMO_JAR=%~dp0target\campus-resource-circulation-server.jar"
-if not exist "%DEMO_JAR%" set "DEMO_JAR=%~dp0target\campus-resource-circulation-buy-sell.jar"
 set "DEMO_JAVA="
 if not exist "%DEMO_JAR%" (
     echo Demo program not found: %DEMO_JAR%
@@ -19,5 +17,9 @@ if not defined DEMO_JAVA (
     pause
     exit /b 1
 )
-start "" "%DEMO_JAVA%" "-Dcampus.demo.db=%~dp0data\demo.db" -jar "%DEMO_JAR%"
+if /i "%~1"=="--offline" (
+    start "" "%DEMO_JAVA%" "-Dcampus.demo.db=%~dp0data\demo.db" -jar "%DEMO_JAR%"
+) else (
+    start "" "%DEMO_JAVA%" -jar "%DEMO_JAR%" --desktop-server
+)
 exit /b

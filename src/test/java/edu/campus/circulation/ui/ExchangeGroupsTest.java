@@ -3,6 +3,7 @@ package edu.campus.circulation.ui;
 import edu.campus.circulation.repository.DemoDatabase;
 import edu.campus.circulation.service.DemoService;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -11,6 +12,22 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ExchangeGroupsTest {
     @TempDir Path directory;
+
+    @Test
+    void waitingIntentsAppearUnderSellerAttentionAndWithdrawnIntentsUnderClosed() throws Exception {
+        var service = new DemoService(DemoDatabase.open(directory.resolve("filters.db")));
+        var item = service.market("多件演示", null).get(0);
+        long id = service.request(CHEN, item.id(), "想要一本", 1);
+        var pending = service.history(CHEN).stream().filter(e -> e.id() == id).findFirst().orElseThrow();
+        var now = Instant.now();
+        assertTrue(ExchangeGroups.Filter.OPEN.includes(pending, CHEN.id(), now));
+        assertFalse(ExchangeGroups.Filter.ATTENTION.includes(pending, CHEN.id(), now));
+        assertTrue(ExchangeGroups.Filter.ATTENTION.includes(pending, pending.ownerId(), now));
+        service.transition(CHEN, id, DemoService.Action.WITHDRAW);
+        var closed = service.history(CHEN).stream().filter(e -> e.id() == id).findFirst().orElseThrow();
+        assertTrue(ExchangeGroups.Filter.CLOSED.includes(closed, CHEN.id(), now));
+        assertFalse(ExchangeGroups.Filter.OPEN.includes(closed, CHEN.id(), now));
+    }
 
     @Test
     void buyingAndSellingSeparateMyRequestsFromRequestsForMyListings() throws Exception {

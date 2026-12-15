@@ -16,7 +16,7 @@
 
 ## 快速开始
 
-本机已构建演示包时，可双击仓库根目录的 `启动校园循环.cmd`。启动器优先打开 Maven 构建的 `target/campus-resource-circulation-0.1.0-SNAPSHOT.jar`，也兼容 `target/campus-resource-circulation-server.jar` 的桌面启动模式和旧版 `target/campus-resource-circulation-buy-sell.jar`，并固定使用仓库内的 `data/demo.db`。从 GitHub 下载源码后，先按下面的命令完成构建。
+本机完成构建后，双击仓库根目录的 `启动校园循环.cmd` 即可打开 Swing 联网登录页。需要离线演示时，运行 `启动校园循环.cmd --offline`，使用仓库内的 `data/demo.db`。从 GitHub 下载源码后，先按下面的命令完成构建。
 
 安装 JDK 17+ 和 Maven 3.9+，确保 `java`、`mvn` 可在终端使用。
 

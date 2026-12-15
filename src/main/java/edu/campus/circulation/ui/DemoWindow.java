@@ -6,6 +6,7 @@ import edu.campus.circulation.domain.ItemStatus;
 import edu.campus.circulation.domain.Inventory;
 import edu.campus.circulation.domain.MeetupLocation.Campus;
 import edu.campus.circulation.service.DemoService;
+import edu.campus.circulation.service.CampusClient;
 import edu.campus.circulation.service.DemoService.Action;
 import edu.campus.circulation.service.DemoService.Category;
 import edu.campus.circulation.service.DemoService.Condition;
@@ -41,6 +42,8 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -79,9 +82,14 @@ public final class DemoWindow extends JFrame {
             .withZone(ZoneId.of("Asia/Shanghai"));
     private static final DateTimeFormatter JOIN_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.CHINA)
             .withZone(ZoneId.of("Asia/Shanghai"));
-    private final DemoService service;
+    private final CampusClient service;
+    private List<Profile> people = List.of();
     private final JComboBox<Profile> profiles;
     private final JComboBox<Category> categoryFilter = new JComboBox<>();
+    private final Button allCampuses = new Button("全部校区", Role.SECONDARY);
+    private final Button nanhuCampus = new Button("南湖校区", Role.SECONDARY);
+    private final Button guizishanCampus = new Button("桂子山校区", Role.SECONDARY);
+    private Campus marketCampus;
     private final JTextField keyword = new JTextField(16) {
         @Override
         protected void paintComponent(java.awt.Graphics original) {
@@ -101,6 +109,11 @@ public final class DemoWindow extends JFrame {
     private final JTextArea itemDetails = detailArea();
     private final JTextArea exchangeDetails = detailArea();
     private final JLabel itemTitle = label("选择一件物品", 18, true, TEXT);
+    private final JLabel itemPrice = label(" ", 23, true, FOREST);
+    private final JLabel itemStock = label(" ", 12, false, FOREST);
+    private final JLabel itemSeller = label(" ", 12, false, MUTED);
+    private final CardLayout itemDetailStates = new CardLayout();
+    private final JPanel itemDetailBody = new JPanel(itemDetailStates);
     private final JLabel exchangeTitle = label("选择一条流转", 18, true, TEXT);
     private final JTextArea itemLocation = detailArea();
     private final JTextArea exchangeLocation = detailArea();
@@ -110,7 +123,20 @@ public final class DemoWindow extends JFrame {
     private final JTable marketTable = table(marketModel);
     private final JTable historyTable = table(historyModel);
     private final Button request = new Button("发起意向", Role.SECONDARY);
-    private final Button publish = new Button("发布物品", Role.SECONDARY);
+    private final Button sellerDetails = new Button("卖家资料", Role.SECONDARY);
+    private final JLabel sellerCredit = label(" ", 12, false, MUTED);
+    private final JLabel photoPosition = label("暂无实物图片", 12, false, MUTED);
+    private final JButton photoPreview = new JButton();
+    private final Button previousPhoto = new Button("‹", Role.SECONDARY);
+    private final Button nextPhoto = new Button("›", Role.SECONDARY);
+    private List<java.awt.image.BufferedImage> itemPhotos = List.of();
+    private int photoIndex;
+    private Item inspectedItem;
+    private Profile inspectingActor;
+    private SwingWorker<Void, Void> detailsLoader;
+    private final Button editGallery = new Button("编辑图片", Role.SECONDARY);
+    private final Button receivedIntents = new Button("查看收到的意向", Role.SECONDARY);
+    private final Button publish = new Button("发布闲置 ＋", Role.PRIMARY);
     private final Button fillMarketLocation = new Button("补填交易地点", Role.SECONDARY);
     private final Button fillHistoryLocation = new Button("补填交易地点", Role.SECONDARY);
     private final Button accept = new Button("接受意向", Role.SECONDARY);
@@ -123,6 +149,7 @@ public final class DemoWindow extends JFrame {
     private final Button proposeTerms = new Button("协商条件", Role.SECONDARY);
     private final Button agreeProposal = new Button("同意新条件", Role.PRIMARY);
     private final Button declineProposal = new Button("拒绝提案", Role.SECONDARY);
+    private final Button counterProposal = new Button("提出新条件", Role.SECONDARY);
     private final Button withdrawProposal = new Button("撤回提案", Role.SECONDARY);
     private Long composingExchange;
     private final CardLayout routes = new CardLayout();
@@ -142,6 +169,9 @@ public final class DemoWindow extends JFrame {
     private final Button buyTab = new Button("想买", Role.PRIMARY);
     private final Button sellTab = new Button("想卖", Role.SECONDARY);
     private ExchangeGroups.Side historySide = ExchangeGroups.Side.BUY;
+    private final Map<ExchangeGroups.Side, ExchangeGroups.Filter> historyFilters = new EnumMap<>(ExchangeGroups.Side.class);
+    private final Map<ExchangeGroups.Filter, Button> historyFilterButtons = new EnumMap<>(ExchangeGroups.Filter.class);
+    private List<DemoService.OwnedItem> ownedItems = List.of();
     private List<ExchangeGroups.Row> historyRows = List.of();
     private List<Notice> notices = List.of();
     private final JLabel profileName = label(" ", 32, true, Color.WHITE);
@@ -163,11 +193,16 @@ public final class DemoWindow extends JFrame {
 
     public static void open(DemoService service, Path file, List<Profile> profiles) {
         DemoStyle.install();
-        new DemoWindow(service, file, profiles).setVisible(true);
+        new DemoWindow(service, "本地数据：" + file, profiles, Profile.CHEN).setVisible(true);
     }
 
-    private DemoWindow(DemoService service, Path file, List<Profile> options) {
-        super("校园循环 · Swing 演示");
+    public static void openRemote(CampusClient client, String address, List<Profile> profiles, Profile actor) {
+        DemoStyle.install();
+        new DemoWindow(client, "服务器：" + address, profiles, actor).setVisible(true);
+    }
+
+    private DemoWindow(CampusClient service, String source, List<Profile> options, Profile initialActor) {
+        super(service instanceof DemoService ? "校园循环 · Swing 演示" : "校园循环 · Swing 联网版");
         this.service = service;
         profiles = new JComboBox<>(options.toArray(Profile[]::new));
         setDefaultCloseOperation(EXIT_ON_CLOSE);
@@ -176,10 +211,11 @@ public final class DemoWindow extends JFrame {
         setSize(Math.min(1260, desktop.width), Math.min(778, desktop.height));
         setLocationRelativeTo(null);
 
-        profiles.setSelectedItem(Profile.CHEN);
+        profiles.setSelectedItem(initialActor);
         itemTitle.putClientProperty("html.disable", true);
         exchangeTitle.putClientProperty("html.disable", true);
         getContentPane().setBackground(CANVAS);
+        add(topbar(), BorderLayout.NORTH);
         add(sidebar(), BorderLayout.WEST);
         pages.add(marketPanel(), "market");
         pages.add(historyPanel(), "history");
@@ -193,12 +229,13 @@ public final class DemoWindow extends JFrame {
 
         status.setForeground(MUTED);
         status.setBorder(BorderFactory.createEmptyBorder(8, 2, 14, 2));
-        status.setToolTipText("演示数据：" + file);
+        status.setToolTipText(source);
         workspace.add(status, BorderLayout.SOUTH);
         profiles.addActionListener(event -> {
             historyTable.clearSelection();
             historyModel.setRowCount(0);
             historyRows = List.of();
+            historyFilters.clear();
             expandedItems.clear();
             exchanges = List.of();
             notices = List.of();
@@ -230,27 +267,30 @@ public final class DemoWindow extends JFrame {
         });
     }
 
+    private JPanel topbar() {
+        JPanel header = new JPanel(new BorderLayout(16, 0));
+        header.setBackground(FOREST);
+        header.setBorder(BorderFactory.createEmptyBorder(10, 22, 10, 22));
+        JPanel brand = new JPanel(new BorderLayout(10, 0));
+        brand.setOpaque(false);
+        brand.add(campusWordmark(15), BorderLayout.WEST);
+        brand.add(label("校园循环   ·   华中师范大学", 19, true, Color.WHITE), BorderLayout.CENTER);
+        header.add(brand, BorderLayout.WEST);
+        Button refreshButton = new Button("刷新", Role.SECONDARY);
+        refreshButton.addActionListener(event -> refresh());
+        header.add(refreshButton, BorderLayout.EAST);
+        return header;
+    }
+
     private JPanel sidebar() {
         JPanel panel = new JPanel();
         panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
-        panel.setBackground(SIDEBAR);
+        panel.setBackground(FOREST);
         panel.setPreferredSize(new Dimension(176, 0));
         panel.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createMatteBorder(0, 0, 0, 1, LINE),
                 BorderFactory.createEmptyBorder(28, 17, 19, 17)));
-        Surface logo = new Surface(FOREST, null, 14);
-        logo.setLayout(new BorderLayout());
-        JLabel mark = label("循", 22, true, Color.WHITE);
-        mark.setHorizontalAlignment(JLabel.CENTER);
-        logo.add(mark);
-        logo.setPreferredSize(new Dimension(42, 42));
-        logo.setMaximumSize(logo.getPreferredSize());
-        logo.setAlignmentX(Component.LEFT_ALIGNMENT);
-        panel.add(logo);
-        panel.add(Box.createVerticalStrut(12));
-        panel.add(label("校园循环", 23, true, FOREST));
-        panel.add(Box.createVerticalStrut(3));
-        panel.add(label("华中师范大学", 12, false, MUTED));
+        panel.add(label("交易工作台", 22, true, Color.WHITE));
         panel.add(Box.createVerticalStrut(30));
         marketNav.addActionListener(event -> showPage("market", marketNav));
         historyNav.addActionListener(event -> showPage("history", historyNav));
@@ -264,16 +304,17 @@ public final class DemoWindow extends JFrame {
             panel.add(Box.createVerticalStrut(5));
         }
         panel.add(Box.createVerticalGlue());
-        panel.add(label("演示身份", 12, true, MUTED));
+        panel.add(label(profiles.getItemCount() == 1 ? "个人账号" : "演示身份", 12, true, ON_FOREST));
         panel.add(Box.createVerticalStrut(7));
         field(profiles);
         profiles.setAlignmentX(Component.LEFT_ALIGNMENT);
         profiles.setMaximumSize(new Dimension(Integer.MAX_VALUE, profiles.getPreferredSize().height));
         profiles.getAccessibleContext().setAccessibleName("演示身份");
-        panel.add(profiles);
+        if (profiles.getItemCount() == 1) panel.add(label(profile().label(), 15, true, Color.WHITE));
+        else panel.add(profiles);
         panel.add(Box.createVerticalStrut(7));
         credit.setFont(credit.getFont().deriveFont(12f));
-        credit.setForeground(MUTED);
+        credit.setForeground(ON_FOREST);
         panel.add(credit);
         return panel;
     }
@@ -287,7 +328,7 @@ public final class DemoWindow extends JFrame {
     }
 
     private JPanel marketPanel() {
-        JButton search = new Button("搜索", Role.SECONDARY);
+        JButton search = new Button("搜索", Role.PRIMARY);
         JButton reset = new Button("清除筛选", Role.SECONDARY);
         search.addActionListener(event -> refresh());
         keyword.addActionListener(event -> refresh());
@@ -296,8 +337,23 @@ public final class DemoWindow extends JFrame {
             resetMarketFilters("");
             refresh();
         });
+        editGallery.addActionListener(event -> editGallery());
         publish.addActionListener(event -> publishItem());
         request.addActionListener(event -> requestItem());
+        receivedIntents.addActionListener(event -> {
+            Item item = selected(marketTable, items);
+            if (item != null) openReceivedIntents(item.id());
+        });
+        sellerDetails.addActionListener(event -> {
+            Item item = selected(marketTable, items);
+            if (item == null || busy) return;
+            Profile actor = profile();
+            String previousStatus = status.getText();
+            runTask(() -> service.sellerProfile(actor, item.id()), seller -> {
+                status.setText(previousStatus);
+                showPublicProfile(seller, "卖家资料");
+            });
+        });
         fillMarketLocation.addActionListener(event -> fillLocation(selected(marketTable, items).id()));
         field(keyword);
         field(categoryFilter);
@@ -305,12 +361,113 @@ public final class DemoWindow extends JFrame {
         keyword.getAccessibleContext().setAccessibleName("搜索物品名称或描述");
         keyword.setToolTipText("输入物品名称或描述");
         categoryFilter.getAccessibleContext().setAccessibleName("物品分类");
-        JPanel tools = new JPanel(new BorderLayout(8, 0));
-        tools.add(keyword, BorderLayout.CENTER);
-        JPanel searchControls = bar(categoryFilter, search, reset);
-        tools.add(searchControls, BorderLayout.EAST);
+        JPanel tools = new JPanel(new GridLayout(2, 1, 0, 7));
+        JPanel searchRow = new JPanel(new BorderLayout(8, 0));
+        searchRow.setOpaque(false);
+        searchRow.add(keyword, BorderLayout.CENTER);
+        searchRow.add(search, BorderLayout.EAST);
+        tools.add(searchRow);
+        tools.add(bar(labeledFilter("分类", categoryFilter), reset));
         return view(marketBanner(), listing("在架物品", tools, marketTable, marketEmpty),
-                inspector("物品详情", itemTitle, itemLocation, itemDetails, request, fillMarketLocation));
+                marketInspector());
+    }
+
+    private static JPanel labeledFilter(String name, JComboBox<?> filter) {
+        JPanel panel = new JPanel(new BorderLayout(7, 0));
+        panel.setOpaque(false);
+        JLabel caption = label(name, 12, true, MUTED);
+        caption.setLabelFor(filter);
+        panel.add(caption, BorderLayout.WEST);
+        panel.add(filter, BorderLayout.CENTER);
+        return panel;
+    }
+
+    private JPanel marketInspector() {
+        Surface panel = card();
+        panel.setPreferredSize(new Dimension(322, 0));
+        panel.add(label("物品详情", 13, true, MUTED), BorderLayout.NORTH);
+        JPanel empty = new JPanel(new java.awt.GridBagLayout());
+        empty.setOpaque(false);
+        JPanel message = new JPanel(new GridLayout(2, 1, 0, 6));
+        message.setOpaque(false);
+        message.add(label("选中一件物品", 18, true, FOREST));
+        message.add(label("查看价格、库存、交接地点与卖家资料", 12, false, MUTED));
+        empty.add(message);
+
+        JPanel selected = new JPanel();
+        selected.setLayout(new BoxLayout(selected, BoxLayout.Y_AXIS));
+        selected.setOpaque(false);
+        JPanel identity = new JPanel(new BorderLayout(0, 4));
+        identity.setOpaque(false);
+        identity.add(itemTitle, BorderLayout.NORTH);
+        identity.add(itemSeller, BorderLayout.SOUTH);
+        Surface terms = new Surface(TINT, null, 16);
+        terms.setLayout(new BorderLayout(0, 5));
+        terms.setBorder(BorderFactory.createEmptyBorder(10, 12, 10, 12));
+        terms.add(itemPrice, BorderLayout.NORTH);
+        itemLocation.setRows(3);
+        itemLocation.setForeground(FOREST);
+        terms.add(scroll(itemLocation, TINT), BorderLayout.CENTER);
+        terms.add(itemStock, BorderLayout.SOUTH);
+        JPanel seller = new Surface(CANVAS, LINE, 12);
+        seller.setLayout(new BorderLayout(4, 0));
+        seller.setBorder(BorderFactory.createEmptyBorder(4, 8, 4, 5));
+        seller.add(sellerCredit, BorderLayout.CENTER);
+        seller.add(sellerDetails, BorderLayout.EAST);
+        JPanel ownerActions = new JPanel();
+        ownerActions.setOpaque(false);
+        ownerActions.setLayout(new BoxLayout(ownerActions, BoxLayout.Y_AXIS));
+        for (JButton action : List.of(request, receivedIntents, fillMarketLocation)) {
+            action.setMaximumSize(new Dimension(Integer.MAX_VALUE, action.getPreferredSize().height));
+            ownerActions.add(action);
+        }
+        for (var section : List.of(identity, terms, scroll(itemDetails), seller, ownerActions, galleryPanel())) {
+            section.setAlignmentX(Component.LEFT_ALIGNMENT);
+            section.setMaximumSize(new Dimension(Integer.MAX_VALUE, section.getPreferredSize().height));
+            selected.add(section);
+            selected.add(Box.createVerticalStrut(9));
+        }
+        itemDetailBody.setOpaque(false);
+        itemDetailBody.add(empty, "empty");
+        JPanel column = new JPanel(new BorderLayout()) {
+            @Override public Dimension getPreferredSize() {
+                return new Dimension(0, super.getPreferredSize().height);
+            }
+        };
+        column.setOpaque(false);
+        column.add(selected, BorderLayout.NORTH);
+        JScrollPane detailScroll = scroll(column);
+        detailScroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+        itemDetailBody.add(detailScroll, "selected");
+        panel.add(itemDetailBody, BorderLayout.CENTER);
+        return panel;
+    }
+
+    private JPanel galleryPanel() {
+        JPanel panel = new JPanel(new BorderLayout(0, 5));
+        panel.setOpaque(false);
+        JPanel heading = new JPanel(new BorderLayout());
+        heading.setOpaque(false);
+        heading.add(label("物品图片", 13, true, FOREST));
+        heading.add(editGallery, BorderLayout.EAST);
+        panel.add(heading, BorderLayout.NORTH);
+        photoPreview.setPreferredSize(new Dimension(180, 123));
+        photoPreview.setBackground(CANVAS);
+        photoPreview.setToolTipText("放大查看图片");
+        photoPreview.getAccessibleContext().setAccessibleName("放大查看图片");
+        photoPreview.addActionListener(event -> {
+            if (inspectedItem != null && !itemPhotos.isEmpty()) {
+                photoIndex = GalleryView.showEnlarged(this, inspectedItem.title(), itemPhotos, photoIndex);
+                renderPhoto();
+            }
+        });
+        panel.add(photoPreview, BorderLayout.CENTER);
+        previousPhoto.getAccessibleContext().setAccessibleName("上一张");
+        nextPhoto.getAccessibleContext().setAccessibleName("下一张");
+        previousPhoto.addActionListener(event -> { photoIndex--; renderPhoto(); });
+        nextPhoto.addActionListener(event -> { photoIndex++; renderPhoto(); });
+        panel.add(bar(previousPhoto, photoPosition, nextPhoto), BorderLayout.SOUTH);
+        return panel;
     }
 
     private JPanel historyPanel() {
@@ -370,6 +527,7 @@ public final class DemoWindow extends JFrame {
         });
         sendMessage.addActionListener(event -> sendConversationMessage());
         proposeTerms.addActionListener(event -> proposeTransactionTerms());
+        counterProposal.addActionListener(event -> proposeTransactionTerms());
         agreeProposal.addActionListener(event -> respondProposal(true));
         declineProposal.addActionListener(event -> respondProposal(false));
         withdrawProposal.addActionListener(event -> withdrawCurrentProposal());
@@ -387,7 +545,7 @@ public final class DemoWindow extends JFrame {
         });
         messageInput.setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 8));
         JPanel detail = inspector("交接详情", exchangeTitle, exchangeLocation, exchangeDetails,
-                agreeProposal, declineProposal, withdrawProposal, accept, complete, review,
+                agreeProposal, counterProposal, declineProposal, withdrawProposal, accept, complete, review,
                 fillHistoryLocation, reject, cancel);
         JPanel discussion = new JPanel(new BorderLayout(0, 8));
         discussion.setOpaque(false);
@@ -406,8 +564,24 @@ public final class DemoWindow extends JFrame {
         buyTab.setToolTipText("查看我提交的购买或换物意向");
         sellTab.setToolTipText("查看我发布的物品收到的意向");
         historyEmpty.setText("暂无想买的交易，去集市提交意向吧");
+        JPanel filters = new JPanel(new GridLayout(2, 1, 0, 4));
+        filters.add(bar(buyTab, sellTab));
+        JPanel statusFilters = new JPanel(new GridLayout(1, 4, 5, 0));
+        statusFilters.setOpaque(false);
+        for (var filter : ExchangeGroups.Filter.values()) {
+            Button button = new Button(filter.label, Role.SECONDARY);
+            button.addActionListener(event -> {
+                if (busy) return;
+                historyFilters.put(historySide, filter);
+                Exchange current = selectedExchange();
+                rebuildHistory(current == null ? null : current.id(), null);
+            });
+            historyFilterButtons.put(filter, button);
+            statusFilters.add(button);
+        }
+        filters.add(statusFilters);
         return view(heading("我的流转", reload, null),
-                listing("按物品收纳 · 点击展开意向", bar(buyTab, sellTab), historyTable, historyEmpty), detail);
+                listing("按物品收纳 · 点击展开意向", filters, historyTable, historyEmpty), detail);
     }
 
     private JPanel notificationsPanel() {
@@ -435,7 +609,15 @@ public final class DemoWindow extends JFrame {
         top.add(heading("个人页面", showHistory, null), BorderLayout.NORTH);
         top.add(overview, BorderLayout.CENTER);
         page.add(top, BorderLayout.NORTH);
-        page.add(listing("我发布的物品", null, ownedTable, ownedEmpty), BorderLayout.CENTER);
+        Button viewIntents = new Button("查看收到的意向", Role.SECONDARY);
+        viewIntents.setEnabled(false);
+        ownedTable.getSelectionModel().addListSelectionListener(event ->
+                viewIntents.setEnabled(selected(ownedTable, ownedItems) != null));
+        viewIntents.addActionListener(event -> {
+            var item = selected(ownedTable, ownedItems);
+            if (item != null) openReceivedIntents(item.id());
+        });
+        page.add(listing("我发布的物品", bar(viewIntents), ownedTable, ownedEmpty), BorderLayout.CENTER);
         return page;
     }
 
@@ -444,17 +626,45 @@ public final class DemoWindow extends JFrame {
         JPanel title = new JPanel();
         title.setOpaque(false);
         title.setLayout(new BoxLayout(title, BoxLayout.Y_AXIS));
-        title.add(label("闲置集市", 34, true, Color.WHITE));
-        title.add(Box.createVerticalStrut(7));
-        title.add(label("南湖校区  /  桂子山校区", 14, false, ON_FOREST));
+        banner.setBorder(BorderFactory.createEmptyBorder(13, 22, 13, 22));
+        title.add(label("闲置集市", 27, true, Color.WHITE));
+        title.add(Box.createVerticalStrut(3));
+        JPanel campuses = new JPanel(new GridLayout(1, 3, 5, 0));
+        campuses.setOpaque(false);
+        campuses.setAlignmentX(Component.LEFT_ALIGNMENT);
+        campuses.setMaximumSize(new Dimension(282, 38));
+        campuses.getAccessibleContext().setAccessibleName("按华师校区筛选物品");
+        campuses.add(allCampuses);
+        campuses.add(nanhuCampus);
+        campuses.add(guizishanCampus);
+        allCampuses.addActionListener(event -> chooseMarketCampus(null));
+        nanhuCampus.addActionListener(event -> chooseMarketCampus(Campus.NANHU));
+        guizishanCampus.addActionListener(event -> chooseMarketCampus(Campus.GUIZISHAN));
+        updateCampusButtons();
+        title.add(campuses);
         banner.add(title, BorderLayout.CENTER);
-        JPanel actions = new JPanel(new BorderLayout(0, 10));
+        JPanel actions = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.RIGHT, 12, 4));
         actions.setOpaque(false);
-        actions.add(publish, BorderLayout.NORTH);
-        marketCount.setHorizontalAlignment(JLabel.RIGHT);
-        actions.add(marketCount, BorderLayout.SOUTH);
+        actions.add(marketCount);
+        actions.add(publish);
         banner.add(actions, BorderLayout.EAST);
         return banner;
+    }
+
+    private void chooseMarketCampus(Campus campus) {
+        if (busy || campus == marketCampus) return;
+        marketCampus = campus;
+        updateCampusButtons();
+        refresh();
+    }
+
+    private void updateCampusButtons() {
+        allCampuses.setRole(marketCampus == null ? Role.PRIMARY : Role.SECONDARY);
+        nanhuCampus.setRole(marketCampus == Campus.NANHU ? Role.PRIMARY : Role.SECONDARY);
+        guizishanCampus.setRole(marketCampus == Campus.GUIZISHAN ? Role.PRIMARY : Role.SECONDARY);
+        allCampuses.setSelected(marketCampus == null);
+        nanhuCampus.setSelected(marketCampus == Campus.NANHU);
+        guizishanCampus.setSelected(marketCampus == Campus.GUIZISHAN);
     }
 
     private static Banner banner() {
@@ -479,8 +689,8 @@ public final class DemoWindow extends JFrame {
     }
 
     private static JPanel heading(String title, JButton action, JPanel tools) {
-        JPanel header = new JPanel(new BorderLayout(12, 12));
-        header.add(label(title, 30, true, TEXT), BorderLayout.WEST);
+        JPanel header = banner();
+        header.add(label(title, 30, true, Color.WHITE), BorderLayout.WEST);
         header.add(action, BorderLayout.EAST);
         if (tools != null) {
             header.add(tools, BorderLayout.SOUTH);
@@ -501,7 +711,7 @@ public final class DemoWindow extends JFrame {
     private static JPanel inspector(String caption, JLabel title, JTextArea location, JTextArea details,
             JButton... buttons) {
         Surface panel = card();
-        panel.setPreferredSize(new Dimension(280, 0));
+        panel.setPreferredSize(new Dimension(315, 0));
         JPanel header = new JPanel(new BorderLayout(0, 7));
         header.setOpaque(false);
         header.add(label(caption, 12, true, MUTED), BorderLayout.NORTH);
@@ -572,6 +782,7 @@ public final class DemoWindow extends JFrame {
         pane.setBorder(BorderFactory.createEmptyBorder());
         pane.setOpaque(false);
         pane.getViewport().setBackground(background);
+        DemoStyle.scrollbar(pane.getVerticalScrollBar(), background);
         return pane;
     }
 
@@ -580,6 +791,8 @@ public final class DemoWindow extends JFrame {
         try {
             keyword.setText(text);
             categoryFilter.setSelectedIndex(0);
+            marketCampus = null;
+            updateCampusButtons();
         } finally {
             updatingFilters = false;
         }
@@ -593,17 +806,19 @@ public final class DemoWindow extends JFrame {
         Profile profile = profile();
         Category category = (Category) categoryFilter.getSelectedItem();
         String filter = keyword.getText();
+        Campus campus = marketCampus;
         Notice previousNotice = selected(noticeTable, notices);
-        runTask(() -> new Snapshot(service.market(filter, category == null || category.id() == 0 ? null : category.id()),
-                service.history(profile), service.credit(profile), service.myItems(profile), service.joinedAt(profile),
-                service.notifications(profile)), snapshot -> {
+        runTask(() -> service.snapshot(profile, filter, category == null || category.id() == 0 ? null : category.id()), snapshot -> {
+            people = snapshot.people();
             Item previousItem = selected(marketTable, items);
             Exchange previousExchange = selectedExchange();
             var previousGroup = selectedHistoryRow();
             boolean targetFound = false;
             marketModel.setRowCount(0);
-            items = snapshot.items();
-            exchanges = snapshot.exchanges();
+            items = snapshot.items().stream()
+                    .filter(item -> campus == null || item.location() != null && item.location().campus() == campus)
+                    .toList();
+            exchanges = snapshot.history();
             for (Item item : items) {
                 marketModel.addRow(new Object[]{new ListingCell(item.title(), item.category() + " · 余 " + item.inventory().available() + " 件"
                         + (item.pendingCount() == 0 ? "" : " · " + item.pendingCount() + " 人意向")),
@@ -644,10 +859,11 @@ public final class DemoWindow extends JFrame {
             profileReviewCount.setText("信用评分 · " + score.count() + " 条评价");
             profileJoined.setText(JOIN_DATE.format(snapshot.joinedAt()));
             profileJoined.setToolTipText(JOIN_TIME.format(snapshot.joinedAt()) + "（北京时间）");
-            profileActivity.setText("发布 " + snapshot.owned().size() + " 件物品 · " + exchanges.size() + " 条流转记录");
+            profileActivity.setText("发布 " + snapshot.ownedItems().size() + " 件物品 · " + exchanges.size() + " 条流转记录");
             marketCount.setText(items.size() + " 件在架");
             ownedModel.setRowCount(0);
-            for (DemoService.OwnedItem item : snapshot.owned()) {
+            ownedItems = snapshot.ownedItems();
+            for (DemoService.OwnedItem item : snapshot.ownedItems()) {
                 ownedModel.addRow(new Object[]{new ListingCell(item.title(), inventoryText(item.inventory())),
                         item.status(), appointmentCell(item.location(), item.meetupAt())});
             }
@@ -686,6 +902,15 @@ public final class DemoWindow extends JFrame {
         rebuildHistory(null, null);
     }
 
+    private void openReceivedIntents(long itemId) {
+        if (busy) return;
+        historyFilters.put(ExchangeGroups.Side.SELL, ExchangeGroups.Filter.ALL);
+        setHistorySide(ExchangeGroups.Side.SELL);
+        expandedItems.add(itemId);
+        showPage("history", historyNav);
+        rebuildHistory(null, itemId);
+    }
+
     private void rebuildHistory(Long exchangeId, Long itemId) {
         var selection = historyTable.getSelectionModel();
         selection.setValueIsAdjusting(true);
@@ -701,7 +926,24 @@ public final class DemoWindow extends JFrame {
         historyTable.clearSelection();
         historyRows = List.of();
         historyModel.setRowCount(0);
-        historyRows = ExchangeGroups.rows(ExchangeGroups.forSide(exchanges, profile().id(), historySide), expandedItems);
+        long actor = profile().id();
+        Instant now = Instant.now();
+        var sideEntries = ExchangeGroups.forSide(exchanges, actor, historySide);
+        var filter = historyFilters.getOrDefault(historySide, ExchangeGroups.Filter.ALL);
+        historyFilterButtons.forEach((kind, button) -> {
+            long count = sideEntries.stream().filter(exchange -> kind.includes(exchange, actor, now)).count();
+            button.setText(kind.label + " " + count);
+            button.setRole(kind == filter ? Role.PRIMARY : Role.SECONDARY);
+        });
+        List<Exchange> visible = sideEntries.stream()
+                .filter(exchange -> filter.includes(exchange, actor, now))
+                .sorted(Comparator.comparing((Exchange e) -> ExchangeGroups.attention(e, actor, now).isEmpty())
+                        .thenComparing(e -> !ExchangeGroups.isOpen(e)))
+                .toList();
+        historyEmpty.setText(filter != ExchangeGroups.Filter.ALL ? "当前筛选下没有意向"
+                : historySide == ExchangeGroups.Side.BUY ? "你还没有提交购买或换物意向"
+                : "你发布的物品暂时还没有收到意向");
+        historyRows = ExchangeGroups.rows(visible, expandedItems);
         int selection = -1;
         for (int i = 0; i < historyRows.size(); i++) {
             var row = historyRows.get(i);
@@ -714,8 +956,9 @@ public final class DemoWindow extends JFrame {
             } else {
                 boolean owner = exchange.ownerId() == profile().id();
                 String peer = nameOf(owner ? exchange.requesterId() : exchange.ownerId());
+                String attention = ExchangeGroups.attention(exchange, actor, now);
                 historyModel.addRow(new Object[]{new ListingCell("↳ " + peer,
-                        exchange.quantity() + " 件 · " + (owner ? "对方的意向" : "我的意向") + " #" + exchange.id()),
+                        exchange.quantity() + " 件 · " + (attention.isEmpty() ? CHAT_TIME.format(exchange.createdAt()) : attention)),
                         new PeerCell(peer), exchange.status(), appointmentCell(exchange.location(), exchange.meetupAt())});
                 if (exchangeId != null && exchangeId == exchange.id()) selection = i;
             }
@@ -765,16 +1008,20 @@ public final class DemoWindow extends JFrame {
             messageInput.setText("");
             composingExchange = selectedId;
         }
-        itemTitle.setText(item == null ? "选择一件物品" : item.title());
+        itemDetailStates.show(itemDetailBody, item == null ? "empty" : "selected");
+        loadItemExtras(item, profile);
+        itemTitle.setText(item == null ? " " : item.title());
         itemTitle.setToolTipText(item == null ? null : item.title());
-        itemLocation.setText(item == null ? "选择后查看交易地点与时间"
+        itemSeller.setText(item == null ? " " : "发布人 · " + nameOf(item.ownerId()));
+        itemPrice.setText(item == null ? " " : item.type() == TradeType.SALE ? terms(item) : "换物");
+        itemStock.setText(item == null ? " " : inventoryText(item.inventory()));
+        itemLocation.setText(item == null ? ""
                 : locationText(item.location()) + "\n" + timeText(item.meetupAt()));
-        itemDetails.setText(item == null ? "" : terms(item) + "\n" + item.condition()
-                + " · " + nameOf(item.ownerId()) + "\n\n"
+        itemDetails.setText(item == null ? "" : item.description() + "\n\n" + item.condition()
+                + (item.type() == TradeType.SWAP ? "\n期望交换：" + item.swapNote() : "") + "\n"
                 + (item.building() == null ? "" : "所在楼栋：" + item.building().campus()
-                        + " · " + item.building().displayName() + "\n\n")
-                + inventoryText(item.inventory()) + "\n\n"
-                + item.pendingCount() + " 人已提交意向，发布人接受对应数量后才预定成功。\n\n" + item.description());
+                        + " · " + item.building().displayName() + "\n")
+                + item.pendingCount() + " 条待处理意向");
         exchangeTitle.setText(exchange == null ? "选择一条流转" : exchange.itemTitle());
         exchangeTitle.setToolTipText(exchange == null ? null : exchange.itemTitle());
         exchangeLocation.setText(exchange == null ? "选择后查看校区和交接位置"
@@ -812,6 +1059,8 @@ public final class DemoWindow extends JFrame {
         proposeTerms.setEnabled(!busy && open && proposal == null);
         agreeProposal.setVisible(open && proposal != null && !ownProposal);
         declineProposal.setVisible(agreeProposal.isVisible());
+        counterProposal.setVisible(agreeProposal.isVisible());
+        counterProposal.setEnabled(!busy && counterProposal.isVisible());
         withdrawProposal.setVisible(open && ownProposal);
         agreeProposal.setEnabled(!busy && proposal != null && proposal.meetupAt() != null
                 && proposal.meetupAt().isAfter(Instant.now()));
@@ -833,6 +1082,14 @@ public final class DemoWindow extends JFrame {
         review.setEnabled(!busy && state == Status.COMPLETED && exchange.stars() == null);
         request.setRole(request.isEnabled() ? Role.PRIMARY : Role.SECONDARY);
         request.setVisible(item != null && item.ownerId() != profile.id());
+        editGallery.setVisible(item != null && item.ownerId() == profile.id());
+        editGallery.setEnabled(!busy && editGallery.isVisible());
+        receivedIntents.setVisible(item != null && item.ownerId() == profile.id());
+        receivedIntents.setEnabled(!busy && item != null);
+        sellerDetails.setVisible(item != null);
+        sellerDetails.setEnabled(!busy && item != null);
+        sellerDetails.setText("卖家资料");
+        sellerDetails.setToolTipText(item == null ? null : nameOf(item.ownerId()));
         fillMarketLocation.setVisible(item != null && item.location() == null && item.ownerId() == profile.id());
         fillMarketLocation.setRole(Role.PRIMARY);
         fillHistoryLocation.setVisible(owner && !hasLocation && (state == Status.PENDING || state == Status.ACCEPTED));
@@ -861,16 +1118,19 @@ public final class DemoWindow extends JFrame {
         Profile actor = profile();
         String previousStatus = status.getText();
         runTask(() -> service.peerProfile(actor, exchange.id()), peer -> {
-            String name = nameOf(peer.id());
-            var score = peer.credit();
-            String rating = score.count() == 0 ? "暂无评分"
-                    : String.format(Locale.ROOT, "%.1f / 5（%d 条评价）", score.average(), score.count());
             status.setText(previousStatus);
-            JOptionPane.showMessageDialog(this,
-                    "信用评分：" + rating + "\n加入天数：" + peer.daysSinceJoining(Instant.now()) + " 天"
-                            + "\n加入日期：" + JOIN_DATE.format(peer.joinedAt()) + "（北京时间）",
-                    name + " · 流转资料", JOptionPane.INFORMATION_MESSAGE);
+            showPublicProfile(peer, "流转资料");
         });
+    }
+
+    private void showPublicProfile(DemoService.PeerProfile peer, String title) {
+        var score = peer.credit();
+        String rating = score.count() == 0 ? "暂无评分"
+                : String.format(Locale.ROOT, "%.1f / 5（%d 条评价）", score.average(), score.count());
+        JOptionPane.showMessageDialog(this,
+                "信用评分：" + rating + "\n加入天数：" + peer.daysSinceJoining(Instant.now()) + " 天"
+                        + "\n加入日期：" + JOIN_DATE.format(peer.joinedAt()) + "（北京时间）",
+                nameOf(peer.id()) + " · " + title, JOptionPane.INFORMATION_MESSAGE);
     }
 
     private java.io.File bookImageDirectory() {
@@ -889,8 +1149,82 @@ public final class DemoWindow extends JFrame {
         return new java.io.File("sample-images").getAbsoluteFile();
     }
 
-    /** Local-image demo using filename matching, not OCR or AI inference. */
-    private JPanel bookImagePanel(JTextField name, JTextArea description, JComboBox<Category> category) {
+    private void loadItemExtras(Item item, Profile actor) {
+        if (java.util.Objects.equals(item, inspectedItem) && java.util.Objects.equals(actor, inspectingActor)) return;
+        if (detailsLoader != null) detailsLoader.cancel(true);
+        inspectedItem = item;
+        inspectingActor = actor;
+        itemPhotos = List.of();
+        photoIndex = 0;
+        renderPhoto();
+        if (item == null) return;
+        sellerCredit.setText("正在读取信用…");
+        photoPosition.setText("正在读取图片…");
+        detailsLoader = new SwingWorker<>() {
+            private DemoService.PeerProfile seller;
+            private List<java.awt.image.BufferedImage> photos;
+
+            @Override protected Void doInBackground() {
+                try { seller = service.sellerProfile(actor, item.id()); }
+                catch (IllegalArgumentException | edu.campus.circulation.repository.DataAccessException unavailable) {
+                    // Keep the listing usable when the profile cannot be retrieved.
+                }
+                if (!isCancelled()) {
+                    try { photos = GalleryView.decode(service.photos(item.id())); }
+                    catch (IllegalArgumentException | edu.campus.circulation.repository.DataAccessException unavailable) {
+                        // Render an unavailable state for the gallery.
+                    }
+                }
+                return null;
+            }
+
+            @Override protected void done() {
+                if (isCancelled() || detailsLoader != this) return;
+                sellerCredit.setText(seller == null ? "信用暂不可用"
+                        : seller.credit().count() == 0 ? "暂无评分 · 已加入 " + seller.daysSinceJoining(Instant.now()) + " 天"
+                        : String.format(Locale.ROOT, "信用 %.1f / 5 · 已加入 %d 天",
+                                seller.credit().average(), seller.daysSinceJoining(Instant.now())));
+                itemPhotos = photos == null ? List.of() : photos;
+                renderPhoto();
+                if (photos == null) photoPosition.setText("图片暂不可用");
+            }
+        };
+        detailsLoader.execute();
+    }
+
+    private void renderPhoto() {
+        boolean hasPhoto = !itemPhotos.isEmpty();
+        photoPreview.setEnabled(hasPhoto);
+        photoPreview.setText(hasPhoto ? "" : "物品图片");
+        previousPhoto.setEnabled(hasPhoto && photoIndex > 0);
+        nextPhoto.setEnabled(hasPhoto && photoIndex + 1 < itemPhotos.size());
+        photoPosition.setText(hasPhoto ? (photoIndex + 1) + " / " + itemPhotos.size() : "暂无实物图片");
+        photoPreview.setIcon(hasPhoto ? GalleryView.previewIcon(itemPhotos.get(photoIndex), 246, 105) : null);
+    }
+
+    private void editGallery() {
+        Item item = selected(marketTable, items);
+        if (item == null || busy) return;
+        try {
+            var files = GalleryView.choose(this, bookImageDirectory());
+            if (files == null || files.isEmpty()) return;
+            if (!confirm("新选的图片将替换当前相册。", "更新物品图片", "保存图片")) return;
+            Profile actor = profile();
+            runTask(() -> {
+                service.replacePhotos(actor, item.id(), GalleryView.encode(files));
+                return null;
+            }, ignored -> {
+                status.setText("图片已更新");
+                inspectedItem = null;
+                updateSelection();
+            });
+        } catch (IllegalArgumentException invalid) {
+            showError(invalid.getMessage());
+        }
+    }
+
+    private JPanel photoField(JTextField name, JTextArea description, JComboBox<Category> category,
+            List<java.io.File> files) {
         String[][] samples = {
                 {"高等数学（上册）", "数学", "高等数学", "高数", "calculus"},
                 {"大学英语综合教程", "英语", "大学英语", "英语", "english"},
@@ -899,75 +1233,47 @@ public final class DemoWindow extends JFrame {
                 {"大学物理", "物理", "大学物理", "物理", "physics"}
         };
         JPanel panel = new JPanel(new BorderLayout(0, 6));
-        panel.setBorder(javax.swing.BorderFactory.createTitledBorder("图片识别"));
-        JLabel preview = new JLabel("请选择本地书籍封面", JLabel.CENTER);
-        JLabel result = new JLabel("识别结果：书名、科目");
-        javax.swing.JButton upload = new javax.swing.JButton("上传本地图片");
-        upload.setToolTipText("模拟识别：按文件名匹配高数、英语、Java、线代、物理案例");
-        upload.addActionListener(event -> {
-            javax.swing.JFileChooser chooser = new javax.swing.JFileChooser(bookImageDirectory());
-            chooser.setDialogTitle("选择书籍封面图片");
-            chooser.setAcceptAllFileFilterUsed(false);
-            chooser.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter(
-                    "图片（JPG、PNG、GIF、BMP）", "jpg", "jpeg", "png", "gif", "bmp"));
-            if (chooser.showOpenDialog(panel) != javax.swing.JFileChooser.APPROVE_OPTION) {
-                return;
-            }
-            java.io.File file = chooser.getSelectedFile();
-            java.awt.image.BufferedImage image;
+        panel.setBorder(BorderFactory.createTitledBorder("物品图片（最多 6 张）"));
+        Button choose = new Button("选择图片", Role.SECONDARY);
+        JLabel count = new JLabel("未选择图片");
+        Button apply = new Button("填入书名和科目", Role.SECONDARY);
+        apply.setVisible(false);
+        choose.addActionListener(event -> {
             try {
-                image = javax.imageio.ImageIO.read(file);
-                if (image == null) {
-                    throw new java.io.IOException("不是有效的图片");
-                }
-            } catch (java.io.IOException exception) {
-                showError("无法读取图片，请选择有效的本地图片文件。");
-                return;
-            }
-            double scale = Math.min(160.0 / image.getWidth(), 120.0 / image.getHeight());
-            preview.setIcon(new javax.swing.ImageIcon(image.getScaledInstance(
-                    Math.max(1, (int) (image.getWidth() * scale)),
-                    Math.max(1, (int) (image.getHeight() * scale)), java.awt.Image.SCALE_SMOOTH)));
-            preview.setText(null);
-            preview.setToolTipText(file.getName());
-            String filename = file.getName().toLowerCase(Locale.ROOT);
-            String[] matched = null;
-            for (String[] sample : samples) {
-                for (int i = 2; i < sample.length; i++) {
-                    if (filename.contains(sample[i])) {
-                        matched = sample;
-                        break;
+                var selection = GalleryView.choose(panel, bookImageDirectory());
+                if (selection == null) return;
+                files.clear();
+                files.addAll(selection);
+                count.setText("已选 " + files.size() + " 张");
+                apply.setVisible(false);
+                for (var file : files) {
+                    String filename = file.getName().toLowerCase(Locale.ROOT);
+                    for (String[] sample : samples) {
+                        boolean matches = java.util.Arrays.stream(sample, 2, sample.length).anyMatch(filename::contains);
+                        if (!matches) continue;
+                        for (var listener : apply.getActionListeners()) apply.removeActionListener(listener);
+                        apply.addActionListener(click -> {
+                            name.setText(sample[0]);
+                            description.setText("科目：" + sample[1]);
+                            for (int i = 0; i < category.getItemCount(); i++) {
+                                if (category.getItemAt(i).name().contains("书")
+                                        || category.getItemAt(i).name().contains("教材")) {
+                                    category.setSelectedIndex(i);
+                                    break;
+                                }
+                            }
+                        });
+                        apply.setToolTipText("根据文件名匹配到 " + sample[0]);
+                        apply.setVisible(true);
+                        return;
                     }
                 }
-                if (matched != null) break;
+            } catch (IllegalArgumentException invalid) {
+                showError(invalid.getMessage());
             }
-            if (matched == null) {
-                result.setText("未匹配预设案例，原表单未更改");
-                JOptionPane.showMessageDialog(panel,
-                        "此功能为模拟识别，按图片文件名匹配。文件名需包含：高数、英语、Java、线代或物理。",
-                        "未匹配案例", JOptionPane.INFORMATION_MESSAGE);
-                return;
-            }
-            if ((!name.getText().isBlank() || !description.getText().isBlank())
-                    && JOptionPane.showConfirmDialog(panel, "用书名和科目覆盖当前名称、描述？", "填入结果",
-                    JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) {
-                result.setText("已取消填入，原表单未更改");
-                return;
-            }
-            name.setText(matched[0]);
-            description.setText("科目：" + matched[1]);
-            for (int i = 0; i < category.getItemCount(); i++) {
-                String label = category.getItemAt(i).name();
-                if (label.contains("书") || label.contains("教材")) {
-                    category.setSelectedIndex(i);
-                    break;
-                }
-            }
-            result.setText("书名：" + matched[0] + " · 科目：" + matched[1]);
         });
-        panel.add(upload, BorderLayout.NORTH);
-        panel.add(preview, BorderLayout.CENTER);
-        panel.add(result, BorderLayout.SOUTH);
+        panel.add(bar(choose, count), BorderLayout.NORTH);
+        panel.add(apply, BorderLayout.SOUTH);
         return panel;
     }
 
@@ -994,7 +1300,8 @@ public final class DemoWindow extends JFrame {
         descriptionField.add(descriptionLabel, BorderLayout.NORTH);
         descriptionField.add(new JScrollPane(description), BorderLayout.CENTER);
         basics.add(descriptionField, BorderLayout.CENTER);
-        basics.add(bookImagePanel(name, description, category), BorderLayout.SOUTH);
+        var photos = new java.util.ArrayList<java.io.File>();
+        basics.add(photoField(name, description, category, photos), BorderLayout.SOUTH);
         JPanel transaction = new JPanel(new BorderLayout(0, 8));
         transaction.add(fields("流转方式", type, termsLabel, terms, "所在楼栋（选填）", building), BorderLayout.NORTH);
         transaction.add(meetup.panel(), BorderLayout.CENTER);
@@ -1044,7 +1351,7 @@ public final class DemoWindow extends JFrame {
                     description.getText(), (Condition) condition.getSelectedItem(), tradeType, cents, terms.getText(),
                     location, meetupAt, itemQuantity, building.selected);
             runTask(() -> {
-                service.publish(actor, draft);
+                service.submitListing(actor, draft, GalleryView.encode(photos));
                 return null;
             }, ignored -> {
                 resetMarketFilters("");
@@ -1086,6 +1393,7 @@ public final class DemoWindow extends JFrame {
             Profile actor = profile();
             String body = message.getText();
             runTask(() -> service.request(actor, item.id(), body, requested), exchangeId -> {
+                historyFilters.put(ExchangeGroups.Side.BUY, ExchangeGroups.Filter.ALL);
                 setHistorySide(ExchangeGroups.Side.BUY);
                 showPage("history", historyNav);
                 refresh(null, exchangeId);
@@ -1116,6 +1424,10 @@ public final class DemoWindow extends JFrame {
         }
         if (action == Action.WITHDRAW && !confirm("撤回这条意向？沟通记录会保留，也可以重新申请。",
                 "撤回意向", "确认撤回")) {
+            return;
+        }
+        if (action == Action.REJECT && !confirm("拒绝这条意向？沟通记录会保留。",
+                "拒绝意向", "确认拒绝")) {
             return;
         }
         if (action == Action.CANCEL && !confirm("取消「" + exchange.itemTitle() + "」的预定？将释放 "
@@ -1155,18 +1467,21 @@ public final class DemoWindow extends JFrame {
             return;
         }
         JTextField price = new JTextField(20);
-        boolean sale = exchange.priceCents() != null;
-        price.setText(sale ? BigDecimal.valueOf(exchange.priceCents(), 2).toPlainString() : "换物");
+        Proposal pending = pendingProposal(exchange);
+        Long basePrice = pending == null ? exchange.priceCents() : pending.priceCents();
+        boolean sale = basePrice != null;
+        price.setText(sale ? BigDecimal.valueOf(basePrice, 2).toPlainString() : "换物");
         price.setEditable(sale);
         MeetupFields meetup = new MeetupFields();
-        if (exchange.location() != null) {
-            meetup.campus.setSelectedItem(exchange.location().campus());
-            meetup.place.setText(exchange.location().place());
+        MeetupLocation baseLocation = pending == null ? exchange.location() : pending.location();
+        if (baseLocation != null) {
+            meetup.campus.setSelectedItem(baseLocation.campus());
+            meetup.place.setText(baseLocation.place());
         }
-        meetup.time.setInstant(exchange.meetupAt());
+        meetup.time.setInstant(pending == null ? exchange.meetupAt() : pending.meetupAt());
         Object[] form = {exchangeTermsText(exchange), "新单价（元/件，申请数量保持不变）", price, meetup.panel(),
             "提交后等待另一方同意，原条件在确认前继续有效。"};
-        while (confirm(form, "协商交易条件", "提交提案")) {
+        while (confirm(form, pending == null ? "协商交易条件" : "提出新条件", "提交提案")) {
             Long cents = null;
             MeetupLocation location;
             Instant meetupAt;
@@ -1190,7 +1505,8 @@ public final class DemoWindow extends JFrame {
             Long proposedPrice = cents;
             Profile actor = profile();
             runTask(() -> {
-                service.proposeTerms(actor, exchange.id(), proposedPrice, location, meetupAt);
+                if (pending == null) service.proposeTerms(actor, exchange.id(), proposedPrice, location, meetupAt);
+                else service.counterProposal(actor, exchange.id(), pending.id(), proposedPrice, location, meetupAt);
                 return null;
             }, ignored -> refresh());
             return;
@@ -1375,7 +1691,8 @@ public final class DemoWindow extends JFrame {
             Profile candidate = profiles.getItemAt(i);
             if (candidate.id() == id) return candidate.label();
         }
-        return "学生 " + id;
+        return people.stream().filter(person -> person.id() == id).map(Profile::label)
+                .findFirst().orElse("学生 " + id);
     }
 
     private boolean confirm(Object form, String title, String action) {
@@ -1626,9 +1943,6 @@ public final class DemoWindow extends JFrame {
         }
         return bar;
     }
-
-    private record Snapshot(List<Item> items, List<Exchange> exchanges, DemoService.Credit credit,
-                            List<DemoService.OwnedItem> owned, Instant joinedAt, List<Notice> notices) {}
 
     private record ListingCell(String title, String subtitle) {
         @Override

@@ -8,7 +8,6 @@ import java.awt.Font;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.GraphicsEnvironment;
-import java.awt.GradientPaint;
 import java.awt.RenderingHints;
 import java.util.List;
 import javax.swing.BorderFactory;
@@ -24,16 +23,17 @@ import javax.swing.plaf.basic.BasicComboBoxUI;
 import javax.swing.plaf.FontUIResource;
 
 final class DemoStyle {
-    static final Color CANVAS = new Color(0xF2F5F0);
-    static final Color SIDEBAR = new Color(0xE9EFE8);
+    static final Color CANVAS = new Color(0xF3F8F7);
+    static final Color SIDEBAR = new Color(0xE6F1EF);
     static final Color SURFACE = Color.WHITE;
     static final Color TEXT = new Color(0x192129);
     static final Color MUTED = new Color(0x52606C);
-    static final Color LINE = new Color(0xDCE5DC);
-    static final Color ACCENT = new Color(0x255E45);
-    static final Color TINT = new Color(0xE0EDDF);
-    static final Color FOREST = new Color(0x173E30);
-    static final Color ON_FOREST = new Color(0xD5E7D8);
+    static final Color LINE = new Color(0xCCDEDB);
+    static final Color ACCENT = new Color(0x007581);
+    static final Color TINT = new Color(0xDCEFEB);
+    static final Color FOREST = new Color(0x064E53);
+    static final Color ON_FOREST = new Color(0xD5E8E5);
+    static final Color SIGNAL = new Color(0x91E3CF);
     static final Color DANGER = new Color(0x9B382F);
 
     private DemoStyle() {}
@@ -63,6 +63,14 @@ final class DemoStyle {
         label.setFont(label.getFont().deriveFont(bold ? Font.BOLD : Font.PLAIN, size));
         label.setForeground(color);
         return label;
+    }
+
+    static JLabel campusWordmark(float size) {
+        JLabel mark = label("CCNU", size, true, FOREST);
+        mark.setBackground(SIGNAL);
+        mark.setOpaque(true);
+        mark.setBorder(BorderFactory.createEmptyBorder(3, 8, 3, 8));
+        return mark;
     }
 
     static void field(JComponent field) {
@@ -114,6 +122,37 @@ final class DemoStyle {
         field.setMinimumSize(new Dimension(Math.min(size.width, 110), Math.max(38, size.height)));
     }
 
+    static void scrollbar(javax.swing.JScrollBar bar, Color track) {
+        bar.setPreferredSize(new Dimension(9, 9));
+        bar.setUnitIncrement(18);
+        bar.setUI(new javax.swing.plaf.basic.BasicScrollBarUI() {
+            @Override protected JButton createDecreaseButton(int orientation) { return spacer(); }
+            @Override protected JButton createIncreaseButton(int orientation) { return spacer(); }
+
+            private JButton spacer() {
+                JButton button = new JButton();
+                button.setPreferredSize(new Dimension(0, 0));
+                button.setFocusable(false);
+                return button;
+            }
+
+            @Override protected void paintTrack(Graphics graphics, JComponent component, java.awt.Rectangle bounds) {
+                graphics.setColor(track);
+                graphics.fillRect(bounds.x, bounds.y, bounds.width, bounds.height);
+            }
+
+            @Override protected void paintThumb(Graphics graphics, JComponent component, java.awt.Rectangle bounds) {
+                if (bounds.isEmpty()) return;
+                Graphics2D g = (Graphics2D) graphics.create();
+                g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g.setColor(isThumbRollover() ? ACCENT : new Color(0x90B6B3));
+                g.fillRoundRect(bounds.x + 2, bounds.y + 2, Math.max(1, bounds.width - 4),
+                        Math.max(1, bounds.height - 4), 5, 5);
+                g.dispose();
+            }
+        });
+    }
+
     static final class Banner extends JPanel {
         Banner() {
             setOpaque(false);
@@ -124,15 +163,12 @@ final class DemoStyle {
             Graphics2D g = (Graphics2D) original.create();
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             var shape = new java.awt.geom.RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), 26, 26);
-            g.setPaint(new GradientPaint(0, 0, FOREST, getWidth(), getHeight(), new Color(0x315F42)));
+            g.setColor(FOREST);
             g.fill(shape);
             g.clip(shape);
-            g.setColor(new Color(214, 239, 202, 37));
-            int centerX = getWidth() - 78;
-            int centerY = getHeight() + 36;
-            for (int radius = 65; radius <= 225; radius += 23) {
-                g.drawOval(centerX - radius, centerY - radius, radius * 2, radius * 2);
-            }
+            g.setColor(new Color(255, 255, 255, 14));
+            for (int x = 0; x < getWidth(); x += 24) g.drawLine(x, 0, x, getHeight());
+            for (int y = 0; y < getHeight(); y += 24) g.drawLine(0, y, getWidth(), y);
             g.dispose();
         }
     }
@@ -200,7 +236,7 @@ final class DemoStyle {
             return switch (role == null ? Role.SECONDARY : role) {
                 case PRIMARY -> Color.WHITE;
                 case DESTRUCTIVE -> DANGER;
-                case NAVIGATION -> isSelected() ? ACCENT : TEXT;
+                case NAVIGATION -> isSelected() ? FOREST : ON_FOREST;
                 case SECONDARY -> TEXT;
             };
         }
@@ -211,13 +247,17 @@ final class DemoStyle {
             graphics.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             Color fill = switch (role) {
                 case PRIMARY -> isEnabled() ? ACCENT : SIDEBAR;
-                case NAVIGATION -> isSelected() ? TINT : SIDEBAR;
+                case NAVIGATION -> isSelected() ? SIGNAL : FOREST;
                 case SECONDARY, DESTRUCTIVE -> isEnabled() ? SURFACE : CANVAS;
             };
             if (isEnabled() && getModel().isPressed()) {
                 fill = fill.darker();
             } else if (isEnabled() && getModel().isRollover()) {
-                fill = role == Role.PRIMARY ? new Color(0x11543C) : TINT;
+                fill = switch (role) {
+                    case PRIMARY -> ACCENT.darker();
+                    case NAVIGATION -> isSelected() ? SIGNAL : new Color(0x12646A);
+                    default -> TINT;
+                };
             }
             graphics.setColor(fill);
             graphics.fillRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 12, 12);

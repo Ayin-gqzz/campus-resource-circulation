@@ -4,6 +4,7 @@ import edu.campus.circulation.repository.DataAccessException;
 import edu.campus.circulation.repository.DemoDatabase;
 import edu.campus.circulation.service.DemoService;
 import edu.campus.circulation.ui.DemoWindow;
+import edu.campus.circulation.ui.DesktopLogin;
 import java.awt.GraphicsEnvironment;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -25,6 +26,10 @@ public final class App {
         if (GraphicsEnvironment.isHeadless()) {
             LOGGER.severe("需要图形桌面环境，请在桌面会话中启动应用。");
             System.exit(1);
+            return;
+        }
+        if (java.util.Arrays.asList(args).contains("--desktop-server")) {
+            SwingUtilities.invokeLater(DesktopLogin::open);
             return;
         }
         Path file = Path.of(System.getProperty("campus.demo.db", "data/demo.db")).toAbsolutePath();

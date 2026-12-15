@@ -47,8 +47,8 @@ class UserAndCategoryRepositoryTest {
     void initializesSchemaFromClasspathAndIsIdempotent() {
         assertNotNull(DatabaseManager.class.getResource("/database/001_initial.sql"));
         assertNotNull(DatabaseManager.class.getResource("/database/002_meetup_locations.sql"));
-        assertEquals(9, scalar("PRAGMA user_version"));
-        assertEquals(14, scalar("SELECT count(*) FROM sqlite_master WHERE type = 'table'"));
+        assertEquals(10, scalar("PRAGMA user_version"));
+        assertEquals(15, scalar("SELECT count(*) FROM sqlite_master WHERE type = 'table'"));
         long id = users.insert("student", "hash", Role.STUDENT, true, NOW);
         database.initialize();
         new DatabaseManager(jdbcUrl).initialize();
@@ -57,7 +57,7 @@ class UserAndCategoryRepositoryTest {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = {10, 99})
+    @ValueSource(ints = {11, 99})
     void rejectsUnknownSchemaVersion(int version) {
         execute("PRAGMA user_version = " + version);
         DataAccessException failure = assertThrows(DataAccessException.class, database::initialize);

@@ -1,0 +1,17 @@
+[Unit]
+Description=Campus listing image moderation (NudeNet)
+After=network.target
+
+[Service]
+User=campusapp
+Group=campusapp
+WorkingDirectory=/opt/campus-photo-review
+ExecStart=/opt/campus-photo-review/venv/bin/python /opt/campus-photo-review/photo-review.py
+Restart=on-failure
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

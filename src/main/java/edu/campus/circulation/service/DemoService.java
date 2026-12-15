@@ -14,7 +14,6 @@ import edu.campus.circulation.domain.Review;
 import edu.campus.circulation.domain.User;
 import edu.campus.circulation.repository.CategoryRepository;
 import edu.campus.circulation.repository.DatabaseManager;
-import edu.campus.circulation.repository.ExchangeRepository;
 import edu.campus.circulation.repository.ItemRepository;
 import edu.campus.circulation.repository.JdbcCategoryRepository;
 import edu.campus.circulation.repository.JdbcExchangeRepository;
@@ -37,13 +36,13 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.stream.Collectors;
 
-public final class DemoService {
+public final class DemoService implements CampusClient {
     private static final ZoneId CAMPUS_ZONE = ZoneId.of("Asia/Shanghai");
     private final DatabaseManager database;
     private final CategoryRepository categories;
     private final ItemRepository items;
     private final UserRepository users;
-    private final ExchangeRepository exchanges;
+    private final JdbcExchangeRepository exchanges;
     private final ReviewRepository reviews;
     private final JdbcNegotiationRepository negotiations;
     private final JdbcNotificationRepository notifications;
@@ -87,6 +86,37 @@ public final class DemoService {
                         item.swapNote(), item.meetupLocation(), pendingCount(item.id()), item.meetupAt(),
                         item.inventory(), item.building()))
                 .toList();
+    }
+
+    @Override
+    public void submitListing(Profile owner, Draft draft, List<String> photos) {
+        database.inWriteTransaction(() -> {
+            long id = publish(owner, draft);
+            if (!photos.isEmpty()) galleries().save(id, photoArray(photos));
+        });
+    }
+
+    @Override public List<String> photos(long itemId) {
+        return galleries().read(itemId).asList().stream().map(com.google.gson.JsonElement::getAsString).toList();
+    }
+
+    @Override public void replacePhotos(Profile owner, long id, List<String> photos) {
+        database.inWriteTransaction(() -> {
+            active(owner);
+            require(items.findById(id).filter(item -> item.ownerId() == owner.id()).isPresent(),
+                    "仅发布人可以编辑图片。");
+            galleries().save(id, photoArray(photos));
+        });
+    }
+
+    private edu.campus.circulation.repository.ItemGalleries galleries() {
+        return new edu.campus.circulation.repository.ItemGalleries(database);
+    }
+
+    private static com.google.gson.JsonArray photoArray(List<String> photos) {
+        var array = new com.google.gson.JsonArray();
+        photos.forEach(array::add);
+        return array;
     }
 
     public long publish(Profile owner, Draft draft) {
@@ -188,6 +218,8 @@ public final class DemoService {
             active(actor);
             Trade trade = trade(exchangeId, actor);
             boolean owner = actor.id() == trade.owner();
+            Instant now = Instant.now();
+            List<Long> automaticallyRejected = List.of();
             switch (action) {
                 case ACCEPT -> {
                     require(owner && trade.status() == ExchangeStatus.PENDING, "只有发布人可以接受待处理意向。");
@@ -199,6 +231,9 @@ public final class DemoService {
                     moveExchange(exchangeId, trade.status(), ExchangeStatus.ACCEPTED);
                     syncItemState(trade.item());
                     if (items.findById(trade.item()).orElseThrow().inventory().available() == 0) {
+                        automaticallyRejected = exchanges.findByItem(trade.item()).stream()
+                                .filter(other -> other.status() == ExchangeStatus.PENDING)
+                                .map(edu.campus.circulation.domain.Exchange::id).toList();
                         exchanges.rejectOtherPendingByItem(trade.item(), exchangeId);
                     }
                 }
@@ -230,6 +265,10 @@ public final class DemoService {
                 }
             }
             negotiations.expireClosed();
+            exchanges.recordAudit(exchangeId, actor.id(), action.name(), trade.status(), now);
+            for (long rejectedId : automaticallyRejected) {
+                exchanges.recordAudit(rejectedId, actor.id(), "AUTO_REJECT", ExchangeStatus.PENDING, now);
+            }
         });
     }
 
@@ -367,6 +406,18 @@ public final class DemoService {
         active(actor);
         Trade trade = trade(exchangeId, actor);
         long peerId = actor.id() == trade.owner() ? trade.requester() : trade.owner();
+        return publicProfile(peerId);
+    }
+
+    public PeerProfile sellerProfile(Profile actor, long itemId) {
+        active(actor);
+        var listing = items.findById(itemId)
+                .filter(item -> item.status() == ItemStatus.AVAILABLE)
+                .orElseThrow(() -> new IllegalArgumentException("物品已不在架，请刷新集市。"));
+        return publicProfile(listing.ownerId());
+    }
+
+    private PeerProfile publicProfile(long peerId) {
         var peer = users.findById(peerId)
                 .orElseThrow(() -> new IllegalArgumentException("对方账号不存在。"));
         return new PeerProfile(peerId, creditFor(peerId), peer.createdAt());

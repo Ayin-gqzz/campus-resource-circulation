@@ -2,6 +2,7 @@ package edu.campus.circulation.web;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
@@ -23,9 +24,13 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.URLDecoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.HexFormat;
@@ -36,15 +41,21 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 /** A small authenticated HTTP adapter around the existing transactional demo service. */
 public final class DemoHttpServer implements AutoCloseable {
     private static final int BODY_LIMIT = 32 * 1024;
+    private static final String JPEG_PREFIX = "data:image/jpeg;base64,";
+    private static final URI PHOTO_REVIEW_URI = URI.create("http://127.0.0.1:18764/review");
     private static final String COOKIE = "CampusSession";
     private final java.util.concurrent.Semaphore speechSlot = new java.util.concurrent.Semaphore(1);
     private final java.net.http.HttpClient speechClient = java.net.http.HttpClient.newHttpClient();
+    private final Semaphore photoReviewSlot = new Semaphore(1);
+    private final HttpClient photoReviewClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(1)).build();
+    private final URI photoReviewUri;
     private final HttpServer server;
     private final ThreadPoolExecutor executor;
     private final DatabaseManager database;
@@ -66,8 +77,14 @@ public final class DemoHttpServer implements AutoCloseable {
     }
 
     public DemoHttpServer(DatabaseManager database, InetSocketAddress address, String accessCode, boolean allowHttpAccounts) throws IOException {
+        this(database, address, accessCode, allowHttpAccounts, PHOTO_REVIEW_URI);
+    }
+
+    DemoHttpServer(DatabaseManager database, InetSocketAddress address, String accessCode, boolean allowHttpAccounts,
+                   URI photoReviewUri) throws IOException {
         if (accessCode == null || accessCode.length() < 16) throw new IllegalArgumentException("Access code too short");
         this.database = database;
+        this.photoReviewUri = photoReviewUri;
         service = new DemoService(database);
         receipts = new WebActionReceipts(database);
         accounts = new WebAccounts(database);
@@ -117,13 +134,7 @@ public final class DemoHttpServer implements AutoCloseable {
                                 .orElseThrow(() -> new Problem(404, "物品不存在"));
                         var owner = users.findById(listing.ownerId()).orElseThrow();
                         if (WebAccounts.isAccount(owner) != (session.userId() != null)) throw new Problem(404, "物品不存在");
-                        String photos = database.executeWithConnection(c -> {
-                            try (var q = c.prepareStatement("SELECT photos FROM item_galleries WHERE item_id=?")) {
-                                q.setLong(1,id);
-                                try (var rows=q.executeQuery()) { return rows.next() ? rows.getString(1) : "[]"; }
-                            }
-                        });
-                        json(exchange,200,gson.fromJson(photos, JsonElement.class));
+                        json(exchange, 200, new edu.campus.circulation.repository.ItemGalleries(database).read(id));
                     } else if (path.equals("/api/transcribe") && method.equals("POST")) {
                         transcribe(exchange);
                     } else if (path.equals("/api/photo-action") && method.equals("POST")) {
@@ -367,6 +378,7 @@ public final class DemoHttpServer implements AutoCloseable {
     private void action(HttpExchange exchange, Session session, JsonObject request) throws IOException {
         Profile actor = actor(session, request.has("profileId") ? number(request, "profileId") : null);
         if (!request.has("requestId")) {
+            reviewUploads(actor, request);
             applyAction(actor, request);
             json(exchange, 200, Map.of("ok", true));
             return;
@@ -376,7 +388,12 @@ public final class DemoHttpServer implements AutoCloseable {
         var payload = new TreeMap<>(request.asMap());
         payload.remove("requestId");
         payload.put("profileId", new JsonPrimitive(actor.id()));
-        var result = receipts.execute(requestId, payloadHash(gson.toJson(payload)), () -> applyAction(actor, request));
+        String hash = payloadHash(gson.toJson(payload));
+        var result = request.has("photos") ? receipts.findPriorResult(requestId, hash) : null;
+        if (result == null) {
+            reviewUploads(actor, request);
+            result = receipts.execute(requestId, hash, () -> applyAction(actor, request));
+        }
         if (result == WebActionReceipts.Result.CONFLICT) throw new Problem(409, "同一操作编号已用于另一笔请求，请刷新后重试。");
         json(exchange, 200, Map.of("ok", true, "replayed", result == WebActionReceipts.Result.REPLAYED));
     }
@@ -409,12 +426,11 @@ public final class DemoHttpServer implements AutoCloseable {
                     DemoService.TradeType.valueOf(string(request, "type")), price(request),
                     optionalString(request, "swapNote"), location(request), time(request), integer(request, "quantity"),
                     building(request)));
-                if (request.has("photos")) savePhotos(id, request);
+                if (request.has("photos")) savePhotos(id, request.getAsJsonArray("photos"));
             });
             case "photos" -> database.inWriteTransaction(() -> {
-                long id=number(request,"itemId");
-                if(service.myItems(actor).stream().noneMatch(item -> item.id()==id)) throw new Problem(403,"仅发布人可以编辑图片");
-                savePhotos(id,request);
+                long id = ownedPhotoItem(actor, request);
+                savePhotos(id, request.getAsJsonArray("photos"));
             });
             case "request" -> service.requestFromWeb(actor, number(request, "itemId"), string(request, "message"), integer(request, "quantity"));
             case "transition" -> service.transition(actor, number(request, "exchangeId"),
@@ -473,22 +489,66 @@ public final class DemoHttpServer implements AutoCloseable {
         }
     }
 
-    private void savePhotos(long id, JsonObject request) {
-        if (!request.has("photos") || !request.get("photos").isJsonArray()) throw new Problem(400,"图片格式不正确");
-        var photos=request.getAsJsonArray("photos");
-        if(photos.size()>6) throw new Problem(400,"最多上传六张图片");
-        for(var photo:photos) {
-            if(!photo.isJsonPrimitive() || !photo.getAsJsonPrimitive().isString()) throw new Problem(400,"图片格式不正确");
-            String data=photo.getAsString();
-            if(data.length()>320000 || !data.startsWith("data:image/jpeg;base64,/9j/")) throw new Problem(400,"请选择有效的 JPEG 图片");
-            Base64.getDecoder().decode(data.substring(23));
+    private long ownedPhotoItem(Profile actor, JsonObject request) {
+        long id = number(request, "itemId");
+        if (service.myItems(actor).stream().noneMatch(item -> item.id() == id)) {
+            throw new Problem(403, "仅发布人可以编辑图片。");
         }
-        database.executeWithConnection(c -> {
-            try(var q=c.prepareStatement("INSERT OR REPLACE INTO item_galleries(item_id,revision,photos) VALUES (?,?,?)")){
-                q.setLong(1,id); q.setString(2,java.util.UUID.randomUUID().toString()); q.setString(3,photos.toString()); q.executeUpdate();
-            }
-            return null;
-        });
+        return id;
+    }
+
+    private void reviewUploads(Profile actor, JsonObject request) {
+        String action = string(request, "action");
+        if (action.equals("photos")) ownedPhotoItem(actor, request);
+        else if (!action.equals("publish") || !request.has("photos")) return;
+        if (!request.has("photos") || !request.get("photos").isJsonArray()) {
+            throw new Problem(400, "图片格式不正确。");
+        }
+        var photos = request.getAsJsonArray("photos");
+        if (photos.size() > 6) throw new Problem(400, "最多上传六张图片。");
+        if (photos.isEmpty()) return;
+        if (!photoReviewSlot.tryAcquire()) throw new Problem(429, "图片审核繁忙，请稍后重试。");
+        try {
+            for (int i = 0; i < photos.size(); i++) reviewPhoto(photos.get(i), i + 1);
+        } finally {
+            photoReviewSlot.release();
+        }
+    }
+
+    private void reviewPhoto(JsonElement photo, int position) {
+        String invalid = "第 " + position + " 张图片无法读取，请重新选择。";
+        if (!photo.isJsonPrimitive() || !photo.getAsJsonPrimitive().isString()) throw new Problem(400, invalid);
+        String data = photo.getAsString();
+        if (data.length() > 320_000 || !data.startsWith(JPEG_PREFIX + "/9j/")) throw new Problem(400, invalid);
+        byte[] jpeg;
+        try {
+            jpeg = Base64.getDecoder().decode(data.substring(JPEG_PREFIX.length()));
+        } catch (IllegalArgumentException malformed) {
+            throw new Problem(400, invalid);
+        }
+        var request = HttpRequest.newBuilder(photoReviewUri).timeout(Duration.ofSeconds(3))
+                .header("Content-Type", "image/jpeg")
+                .POST(HttpRequest.BodyPublishers.ofByteArray(jpeg)).build();
+        int status;
+        String unavailable = "图片审核暂不可用，请稍后重试。";
+        try {
+            status = photoReviewClient.send(request, HttpResponse.BodyHandlers.discarding()).statusCode();
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new Problem(503, unavailable);
+        } catch (IOException failure) {
+            throw new Problem(503, unavailable);
+        }
+        switch (status) {
+            case 204 -> { }
+            case 400 -> throw new Problem(400, invalid);
+            case 422 -> throw new Problem(422, "第 " + position + " 张图片未通过内容审核，请更换后重新提交。");
+            default -> throw new Problem(503, unavailable);
+        }
+    }
+
+    private void savePhotos(long id, JsonArray photos) {
+        new edu.campus.circulation.repository.ItemGalleries(database).save(id, photos);
     }
 
     private JsonObject body(HttpExchange exchange) throws IOException {

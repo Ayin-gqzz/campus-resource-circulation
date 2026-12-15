@@ -4,6 +4,12 @@
 
 ## 本地运行
 
+### Swing 联网版
+
+Windows 上双击 `启动校园循环.cmd`。在连接窗口可用已有个人账号登录，服务器地址可在「服务器设置」中修改。课堂演示请切换到「课堂演示」并输入访问码。两端登录同一种模式、使用相同身份后，能查看同一批服务端数据。网页与 Swing 各自持有登录会话。
+
+运行 `启动校园循环.cmd --offline` 可使用独立的本地演示库。
+
 安装 Java 17+，执行 `mvn clean verify`。在 PowerShell 中先设置至少 16 字符的演示访问码，再启动：
 
 ```powershell
@@ -63,6 +69,23 @@ ESXi 的管理网络和虚拟机的业务网络相互独立。可以通过 vSphe
 交接详情显示交易进度、当前金额、地点与北京时间。有新提案时，按单价、地点和时间对照显示变化。收件人可同意、拒绝或还价，发件人可撤回。还价会在同一笔数据库事务中关闭旧提案并发出新提案。待确认提案处理后才能确认预定或完成交接。如果确认期间约定发生变化，需要刷新后按新条件重新确认。
 
 发布表单可在本机预览书籍封面，用文件名匹配五个预设样例并填入书名、科目和教材分类。封面识别预览留在本机。发布时可另选最多六张实物图片，也可在物品详情更新相册。顶部「刷新」用于主动重试连接。切换身份时暂时禁止其他操作，避免旧记录与新身份混用。
+
+### 商品图片审核
+
+网页发布商品和更新相册共用同一个审核入口。在保存前，服务端逐张交给本机的 [NudeNet 3.4.2](https://pypi.org/project/nudenet/3.4.2/) 320n 模型检查。模型对指定裸露类别给出不低于 0.70 的置信度时，网页提示更换对应图片，整批保留为未提交状态。审核服务不可用时可稍后重试，纯文字发布仍可使用。已有相册继续显示，下一次更换时检查新图片。此检测覆盖明显裸露，可能误判，商品分类、真伪和其他内容须另行判断。
+
+在本地可用 Python 3.12 创建虚拟环境，安装 `deploy/photo-review-requirements.txt` 后运行 `python deploy/photo-review.py`。在 Ubuntu 上将程序和依赖清单放到 `/opt/campus-photo-review`，然后设置服务。
+
+```shell
+sudo python3 -m venv /opt/campus-photo-review/venv
+sudo /opt/campus-photo-review/venv/bin/python -m pip install -r /opt/campus-photo-review/photo-review-requirements.txt
+sudo install -m 644 deploy/campus-photo-review.service /etc/systemd/system/campus-photo-review.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now campus-photo-review
+curl -fsS http://127.0.0.1:18764/healthz
+```
+
+审核端只监听回环地址。依赖安装后，图片和模型推理均留在同机。审核端处理请求时不落盘保存图片。
 
 语音输入可选用同机的 `campus-asr` 服务。该服务监听 `127.0.0.1:18763`，需要在 `/opt/campus-asr` 安装 [语音转写程序](../deploy/transcribe.py)、相应的 `sherpa-onnx` 和 NumPy 依赖，以及 SenseVoice 的 `model.int8.onnx` 和 `tokens.txt`。服务配置见 [campus-asr.service](../deploy/campus-asr.service)。服务不可用时，网页仍可手动填写文字。
 

@@ -2,6 +2,7 @@ package edu.campus.circulation.web;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.sun.net.httpserver.HttpServer;
 import edu.campus.circulation.repository.DatabaseManager;
 import edu.campus.circulation.repository.DemoDatabase;
 import edu.campus.circulation.service.DemoService;
@@ -14,7 +15,10 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -36,12 +40,36 @@ class DemoHttpServerTest {
     }
 
     private void startServer() throws Exception {
-        server = new DemoHttpServer(database, new InetSocketAddress("127.0.0.1", 0), CODE);
+        startServer(null);
+    }
+
+    private void startServer(URI reviewer) throws Exception {
+        var address = new InetSocketAddress("127.0.0.1", 0);
+        server = reviewer == null ? new DemoHttpServer(database, address, CODE)
+                : new DemoHttpServer(database, address, CODE, false, reviewer);
         server.start();
         base = "http://127.0.0.1:" + server.address().getPort();
         client = HttpClient.newBuilder().cookieHandler(new CookieManager(null, CookiePolicy.ACCEPT_ALL)).build();
     }
     @AfterEach void stop() { if (server != null) server.close(); }
+
+    @Test void desktopAndBrowserSeeAndUpdateTheSameTrade() throws Exception {
+        var desktop = new RemoteCampusClient(base);
+        desktop.login("", CODE);
+        login();
+        var buyer = desktop.actor();
+        long itemId = desktop.snapshot(buyer, "多件演示", null).items().get(0).id();
+        long exchangeId = desktop.request(buyer, itemId, "Swing 申请两件", 2);
+        var browserState = state(buyer.id());
+        var trade = order(browserState, exchangeId);
+        assertEquals(2, trade.get("quantity").getAsInt());
+        long seller = trade.get("ownerId").getAsLong();
+        assertEquals(200, transition(seller, exchangeId, "ACCEPT").statusCode());
+        var desktopTrade = desktop.snapshot(buyer, "", null).history().stream()
+                .filter(exchange -> exchange.id() == exchangeId).findFirst().orElseThrow();
+        assertEquals(DemoService.Status.ACCEPTED, desktopTrade.status());
+        assertEquals(2, desktopTrade.inventory().reserved());
+    }
 
     @Test void servesAssetsAndHealthButRequiresLoginForBusinessData() throws Exception {
         assertFalse(JsonParser.parseString(get("/api/session").body()).getAsJsonObject().get("authenticated").getAsBoolean());
@@ -64,6 +92,77 @@ class DemoHttpServerTest {
     @Test void successfulLoginsDoNotConsumeTheFailedAttemptBudget() throws Exception {
         for (int attempt = 0; attempt < 12; attempt++) login();
         assertEquals(200, get("/api/state").statusCode());
+    }
+
+    @Test void reviewsEveryImageBeforeWritingAndPreservesAnExistingGallery() throws Exception {
+        var reviewer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        var calls = new AtomicInteger();
+        reviewer.createContext("/review", exchange -> {
+            try (exchange) {
+                calls.incrementAndGet();
+                byte[] bytes = exchange.getRequestBody().readAllBytes();
+                int status = switch (bytes[bytes.length - 1]) {
+                    case 2 -> 422;
+                    case 3 -> 503;
+                    default -> 204;
+                };
+                exchange.sendResponseHeaders(status, -1);
+            }
+        });
+        reviewer.start();
+        server.close();
+        startServer(URI.create("http://127.0.0.1:" + reviewer.getAddress().getPort() + "/review"));
+        try {
+            login();
+            var initial = state(null);
+            long owner = profile(initial, "陈同学");
+            long other = profile(initial, "林同学");
+            long category = initial.getAsJsonArray("categories").get(0).getAsJsonObject().get("id").getAsLong();
+            String accepted = "data:image/jpeg;base64,/9j/AQ==";
+            String rejected = "data:image/jpeg;base64,/9j/Ag==";
+            String unavailable = "data:image/jpeg;base64,/9j/Aw==";
+            String title = "审核测试物品";
+            Map<String, Object> publish = new HashMap<>(Map.ofEntries(
+                    Map.entry("action", "publish"), Map.entry("profileId", owner), Map.entry("categoryId", category),
+                    Map.entry("title", title), Map.entry("description", "测试图片审核"), Map.entry("condition", "NEW"),
+                    Map.entry("type", "SALE"), Map.entry("priceCents", 100), Map.entry("quantity", 1),
+                    Map.entry("campus", "NANHU"), Map.entry("place", "教学楼入口"),
+                    Map.entry("meetupAt", Instant.now().plusSeconds(86_400).toString())));
+            publish.put("photos", List.of(accepted, rejected));
+            assertEquals(422, action(publish).statusCode());
+            assertEquals(2, calls.get());
+            assertTrue(new DemoService(database).market(title, null).isEmpty());
+
+            publish.put("photos", List.of(accepted));
+            publish.put("requestId", "a".repeat(32));
+            assertEquals(200, post("/api/photo-action", publish).statusCode());
+            long id = new DemoService(database).market(title, null).get(0).id();
+            assertEquals(accepted, JsonParser.parseString(get("/api/photos?item=" + id).body()).getAsJsonArray().get(0).getAsString());
+            assertEquals(403, action(Map.of("action", "photos", "itemId", id, "profileId", other,
+                    "photos", List.of(rejected))).statusCode());
+            assertEquals(3, calls.get());
+            assertEquals(422, action(Map.of("action", "photos", "itemId", id, "profileId", owner,
+                    "photos", List.of(rejected))).statusCode());
+            assertEquals(503, action(Map.of("action", "photos", "itemId", id, "profileId", owner,
+                    "photos", List.of(unavailable))).statusCode());
+            assertEquals(accepted, JsonParser.parseString(get("/api/photos?item=" + id).body()).getAsJsonArray().get(0).getAsString());
+            assertEquals(5, calls.get());
+
+            var desktop = new RemoteCampusClient(base);
+            desktop.login("", CODE);
+            assertEquals(List.of(accepted), desktop.photos(id));
+            var desktopOwner = desktop.profiles().stream().filter(person -> person.id() == owner).findFirst().orElseThrow();
+            assertThrows(IllegalArgumentException.class, () -> desktop.replacePhotos(desktopOwner, id, List.of(rejected)));
+            assertEquals(List.of(accepted), desktop.photos(id));
+
+            reviewer.stop(0);
+            var retry = post("/api/photo-action", publish);
+            assertEquals(200, retry.statusCode());
+            assertTrue(JsonParser.parseString(retry.body()).getAsJsonObject().get("replayed").getAsBoolean());
+            assertEquals(1, new DemoService(database).market(title, null).size());
+        } finally {
+            reviewer.stop(0);
+        }
     }
 
     @Test void repeatedWrongAccessCodesAreLimited() throws Exception {

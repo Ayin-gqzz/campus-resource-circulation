@@ -34,11 +34,12 @@ function toast(message) {
 async function api(path, body) {
   let response;
   let data;
+  const timeout = path === '/api/transcribe' ? 45000 : path === '/api/photo-action' ? 30000 : 15000;
   try {
-    response=await fetch(path,{signal:AbortSignal.timeout(path === '/api/transcribe' ? 45000 : 15000),credentials:'same-origin',headers:body?{'Content-Type':'application/json','X-Demo-Request':'1'}:{},method:body?'POST':'GET',body:body?JSON.stringify(body):undefined});
+    response=await fetch(path,{signal:AbortSignal.timeout(timeout),credentials:'same-origin',headers:body?{'Content-Type':'application/json','X-Demo-Request':'1'}:{},method:body?'POST':'GET',body:body?JSON.stringify(body):undefined});
     data=await response.json();
   } catch(error) {
-    throw new Error(path==='/api/action'?'请求未得到确认。请使用顶部“刷新”检查结果，再决定是否原样重试。':'连接暂时中断，请检查网络后重试。');
+    throw new Error(path==='/api/action'||path==='/api/photo-action'?'请求未得到确认。请使用顶部“刷新”检查结果，再决定是否原样重试。':'连接暂时中断，请检查网络后重试。');
   }
   if(!response.ok){
     const error = new Error(data.error||'连接暂时中断，请稍后重试。');
@@ -129,7 +130,7 @@ async function mutate(payload,success='已保存', beforeRefresh = null){
       showLogin(error.message);
       return false;
     }
-    if (error.status >= 400 && error.status < 500 && error.status !== 401) unconfirmedActions.delete(key);
+    if (error.status >= 400 && error.status < 500 && error.status !== 429) unconfirmedActions.delete(key);
     const field=$('#modal-form-error');
     if($('#modal').open&&field)field.textContent=error.message;else toast(error.message);
     return false;
@@ -219,7 +220,7 @@ function renderMarketDetail(item) {
 
 }
 
-const photoField = '<label>物品图片（最多 6 张）<input type="file" id="listing-photos" accept="image/jpeg,image/png,image/webp" multiple></label>';
+const photoField = '<label>物品图片（最多 6 张）<input type="file" id="listing-photos" accept="image/jpeg,image/png,image/webp" multiple aria-describedby="photo-review-help"></label><p class="caption" id="photo-review-help">提交时会自动审核图片内容，请选择清晰的物品实拍图。</p>';
 
 async function selectedPhotos() {
   const files = Array.from($('#listing-photos').files);
@@ -644,15 +645,15 @@ function parsePrice(value){
 function parseTime(value){const instant=new Date(value+'+08:00');if(!Number.isFinite(instant.getTime())||instant.getTime()<=Date.now())throw new Error('请选择未来的交易时间，按北京时间填写。');return instant.toISOString();}
 function publish(){
   formModal('发布一件闲置',`<fieldset class="book-cover"><legend>一句话填写</legend>
-    <label>说说你的闲置<textarea id="draft-sentence" rows="2" placeholder="两支羽毛球拍，每支三十六元，明天下午六点半在桂子山校区体育场入口自提"></textarea></label>
-    <div class="row"><button type="button" id="draft-record" class="secondary">开始录音</button><button type="button" id="draft-apply" class="secondary">填入表单</button></div>
+    <label>说说你的闲置<textarea id="draft-sentence" rows="2" maxlength="1000" placeholder="两支羽毛球拍，每支三十六元，明天下午六点半在桂子山校区体育场入口自提"></textarea></label>
+    <div class="row"><button type="button" id="draft-record" class="secondary">开始录音</button><button type="button" id="draft-split" class="secondary">切分文字</button><button type="button" id="draft-apply" class="secondary">填入表单</button></div>
+    <label id="draft-parts-label" hidden>切分结果（可编辑，每行一段）<textarea id="draft-parts" rows="4" maxlength="1000"></textarea></label>
     <label>选择短录音（最多 30 秒）<input id="draft-audio" type="file" accept="audio/*"></label>
     <p id="draft-feedback" class="caption" role="status"></p></fieldset>
-    <fieldset class="book-cover"><legend>书籍封面模拟识别</legend>
-      <label for="book-file">选择本地图片</label><input id="book-file" type="file" accept=".jpg,.jpeg,.png,.gif,.bmp">
-      <div class="book-preview"><img id="book-preview" alt="书籍封面预览" hidden><div><p class="caption">按文件名匹配高数、英语、Java、线代和物理。图片仅在本机预览。</p>
-      <p id="book-result" role="status" class="form-help"></p><button type="button" id="apply-book" class="secondary small-button" hidden>填入书名和科目</button></div></div>
-    </fieldset>${photoField}<label>物品名称<input name="title" maxlength="80" required placeholder="物品名称"></label>
+    <div>${photoField}
+      <div class="book-preview" id="book-suggestion" hidden><img id="book-preview" alt="书籍封面预览"><div>
+      <p id="book-result" role="status" class="form-help"></p><button type="button" id="apply-book" class="secondary small-button">填入书名和科目</button></div></div>
+    </div><label>物品名称<input name="title" maxlength="80" required placeholder="物品名称"></label>
     <label>物品描述<textarea name="description" maxlength="1000" rows="3" required placeholder="说明使用情况、规格与交接注意事项"></textarea></label>
     <div class="form-pair"><label>分类<select name="categoryId">${state.categories.map(category=>`<option value="${category.id}">${html(category.name)}</option>`).join('')}</select></label><label>成色<select name="condition"><option value="GOOD">良好</option><option value="NEW">全新</option><option value="FAIR">有使用痕迹</option></select></label></div>
     <div class="form-pair"><label>流转方式<select name="type" id="publish-type"><option value="SALE">售卖</option><option value="SWAP">换物</option></select></label><label>同款库存数量<input name="quantity" type="number" min="1" max="9999" step="1" value="1" required></label></div>
@@ -686,7 +687,8 @@ function setupBookCover() {
     ['大学物理', '物理', ['大学物理','物理','physics']]
   ];
   const form = $('#modal-form');
-  const input = $('#book-file');
+  const input = $('#listing-photos');
+  const suggestion = $('#book-suggestion');
   const preview = $('#book-preview');
   const result = $('#book-result');
   const apply = $('#apply-book');
@@ -696,34 +698,30 @@ function setupBookCover() {
     url = undefined;
     match = undefined;
     preview.removeAttribute('src');
-    preview.hidden = true;
-    apply.hidden = true;
+    suggestion.hidden = true;
   }
   $('#modal').addEventListener('close', () => { revision++; clearPreview(); }, {once: true});
   input.addEventListener('change', async () => {
     const stamp = ++revision;
     clearPreview();
     result.textContent = '';
-    const file = input.files[0];
+    let candidate;
+    const file = Array.from(input.files).find(photo => {
+      candidate = examples.find(example => example[2].some(word => photo.name.toLowerCase().includes(word)));
+      return Boolean(candidate);
+    });
     if (!file) return;
-    if (!/\.(jpe?g|png|gif|bmp)$/i.test(file.name) || file.size > 8 * 1024 * 1024) {
-      result.textContent = '请选择 8 MB 以内的 JPG、PNG、GIF 或 BMP 图片。';
-      return;
-    }
     url = URL.createObjectURL(file);
     preview.src = url;
     try { await preview.decode(); }
     catch {
-      if (stamp === revision) { clearPreview(); result.textContent = '这张图片无法读取，请重新选择。'; }
+      if (stamp === revision) clearPreview();
       return;
     }
     if (stamp !== revision) return;
-    preview.hidden = false;
-    const name = file.name.toLowerCase();
-    match = examples.find(example => example[2].some(word => name.includes(word)));
-    if (!match) { result.textContent = '未匹配到预设书籍，可以继续手动填写。'; return; }
-    result.textContent = `识别结果：${match[0]} · ${match[1]}`;
-    apply.hidden = false;
+    match = candidate;
+    suggestion.hidden = false;
+    result.textContent = `根据文件名匹配到 ${match[0]} · ${match[1]}`;
   });
   apply.addEventListener('click', () => {
     if (!match || busy) return;
@@ -1056,17 +1054,34 @@ function listingDraft(raw) {
   return fields;
 }
 
+function splitListingText(raw) {
+  const clauses = raw.trim().split(/[，,、；;。！？!?\r\n]+|(?<!\d)\.|\.(?!\d)/);
+  return clauses.flatMap(clause => clause.split(
+    /(?<=\S)(?=每[支本件个张台只套副把]|单价|总价|一共|共计|合计|今天|明天|后天)/
+  )).map(part => part.trim()).filter(Boolean);
+}
+
 function setupListingAssistant(){
   const form=$('#modal-form'), text=$('#draft-sentence'), feedback=$('#draft-feedback');
   const record=$('#draft-record'), file=$('#draft-audio'), apply=$('#draft-apply');
+  const splitButton = $('#draft-split'), parts = $('#draft-parts'), partsLabel = $('#draft-parts-label');
   let recorder, timer, closed=false;
   const canRecord=Boolean(navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
   record.hidden=!canRecord;
   if(!canRecord)feedback.textContent='可上传录音或用输入法听写。网页直接录音需要 HTTPS。';
+  function split() {
+    parts.value = splitListingText(text.value).join('\n');
+    partsLabel.hidden = !parts.value;
+    return parts.value;
+  }
+  text.addEventListener('input', () => { partsLabel.hidden = true; });
+  splitButton.onclick = () => {
+    feedback.textContent = split() ? '已切分，可以逐行修改。' : '请先输入文字或上传录音。';
+  };
   function fill(){
-    const raw=text.value.trim();
+    const raw = (partsLabel.hidden ? split() : parts.value).trim();
     if(!raw){feedback.textContent='先输入一句描述，或选择一段录音。';return;}
-    const fields=listingDraft(raw);
+    const fields=listingDraft(raw.split(/\n+/).join('，'));
     for(const [key,value] of Object.entries(fields)){
       const input=form.elements.namedItem(key);
       input.value=value;
@@ -1078,7 +1093,7 @@ function setupListingAssistant(){
   async function transcribe(blob){
     if(closed)return;
     let ctx;
-    file.disabled=record.disabled=apply.disabled=true;
+    file.disabled=record.disabled=apply.disabled=splitButton.disabled=true;
     feedback.textContent='正在识别录音…';
     try {
       if(blob.size>12*1024*1024)throw Error('录音文件过大，请选择 30 秒以内的片段。');
@@ -1094,9 +1109,11 @@ function setupListingAssistant(){
       const result=await api('/api/transcribe',{pcm:btoa(binary)});
       if(closed)return;
       if(!result.text)throw Error('没有听清，请重试或直接输入文字。');
-      text.value=result.text;fill();
+      text.value=result.text;
+      split();
+      fill();
     }catch(e){feedback.textContent=e.message || '识别失败，可输入文字。';}
-    finally{if(ctx)await ctx.close();record.disabled=file.disabled=apply.disabled=false;}
+    finally{if(ctx)await ctx.close();record.disabled=file.disabled=apply.disabled=splitButton.disabled=false;}
   }
   file.onchange=()=>{if(file.files.length)transcribe(file.files[0]);};
   record.onclick=async()=>{
@@ -1110,7 +1127,7 @@ function setupListingAssistant(){
       const parts=[];
       recorder.ondataavailable=e=>parts.push(e.data);
       recorder.onstop=()=>{clearTimeout(timer);stream.getTracks().forEach(t=>t.stop());record.textContent='开始录音';transcribe(new Blob(parts,{type:recorder.mimeType}));};
-      recorder.start();file.disabled=apply.disabled=true;record.textContent='结束并填入';feedback.textContent='正在录音…';
+      recorder.start();file.disabled=apply.disabled=splitButton.disabled=true;record.textContent='结束并填入';feedback.textContent='正在录音…';
       timer=setTimeout(()=>{if(recorder.state==='recording')recorder.stop();},29000);
     }catch{stream?.getTracks().forEach(t=>t.stop());feedback.textContent='无法打开麦克风，可上传录音或直接输入。';}
     finally{record.disabled=false;}

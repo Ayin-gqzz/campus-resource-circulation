@@ -44,7 +44,7 @@ public final class DatabaseManager {
                 try (ResultSet result = statement.executeQuery("PRAGMA user_version")) {
                     version = result.next() ? result.getInt(1) : 0;
                 }
-                if (version < 0 || version > 9) {
+                if (version < 0 || version > 10) {
                     throw new DataAccessException("Unsupported database version: " + version);
                 }
                 if (version == 0) {
@@ -83,6 +83,9 @@ public final class DatabaseManager {
                     statement.execute("PRAGMA user_version = 9");
                 } else if (version < 9) {
                     executeSchema(statement, "009_item_building.sql");
+                }
+                if (version < 10) {
+                    executeSchema(statement, "010_exchange_audit.sql");
                 }
             }
             return null;

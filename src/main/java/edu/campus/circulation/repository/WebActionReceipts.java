@@ -1,5 +1,7 @@
 package edu.campus.circulation.repository;
 
+import java.sql.Connection;
+import java.sql.SQLException;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 
@@ -13,6 +15,10 @@ public final class WebActionReceipts {
         this.database = database;
     }
 
+    public Result findPriorResult(String requestId, String payloadHash) {
+        return database.executeWithConnection(connection -> findPriorResult(connection, requestId, payloadHash, Instant.now()));
+    }
+
     public Result execute(String requestId, String payloadHash, Runnable action) {
         return database.inWriteTransaction(() -> database.executeWithConnection(connection -> {
             Instant now = Instant.now();
@@ -20,12 +26,8 @@ public final class WebActionReceipts {
                 delete.setLong(1, now.getEpochSecond());
                 delete.executeUpdate();
             }
-            try (var lookup = connection.prepareStatement("SELECT payload_hash FROM web_action_receipts WHERE request_id = ?")) {
-                lookup.setString(1, requestId);
-                try (var prior = lookup.executeQuery()) {
-                    if (prior.next()) return payloadHash.equals(prior.getString(1)) ? Result.REPLAYED : Result.CONFLICT;
-                }
-            }
+            Result prior = findPriorResult(connection, requestId, payloadHash, now);
+            if (prior != null) return prior;
             action.run();
             try (var insert = connection.prepareStatement("""
                     INSERT INTO web_action_receipts (request_id, payload_hash, expires_at) VALUES (?, ?, ?)
@@ -37,6 +39,19 @@ public final class WebActionReceipts {
             }
             return Result.APPLIED;
         }));
+    }
+
+    private static Result findPriorResult(Connection connection, String requestId, String payloadHash, Instant now)
+            throws SQLException {
+        try (var lookup = connection.prepareStatement(
+                "SELECT payload_hash FROM web_action_receipts WHERE request_id = ? AND expires_at > ?")) {
+            lookup.setString(1, requestId);
+            lookup.setLong(2, now.getEpochSecond());
+            try (var prior = lookup.executeQuery()) {
+                if (!prior.next()) return null;
+                return payloadHash.equals(prior.getString(1)) ? Result.REPLAYED : Result.CONFLICT;
+            }
+        }
     }
 
     public void checkReadable() {
